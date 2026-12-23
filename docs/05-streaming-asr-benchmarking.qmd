@@ -1,0 +1,211 @@
+---
+title: "05. Benchmarking Streaming ASR: First-Token, Tail Latency, Endpoint & Flicker"
+subtitle: "Đo lường độ trễ người dùng cảm nhận, độ ổn định phụ đề trực tiếp (UER) và ngưỡng quá tải đa luồng"
+---
+
+## Tại sao `RTF = 0.25` vẫn có thể làm hỏng trải nghiệm Streaming ASR?
+
+Một hiểu lầm rất phổ biến khi chuyển từ Offline sang Streaming ASR là nghĩ rằng chỉ cần `RTF < 1.0` (thậm chí `RTF = 0.25`) thì hệ thống chắc chắn chạy mượt theo thời gian thực. Trong thực tế sản xuất, người dùng tương tác trực tiếp với voicebot hoặc xem live caption không cảm nhận con số `RTF` trung bình, mà họ cảm nhận **4 chỉ số độ trễ và độ ổn định** sau:
+
+1. **First-Token Latency (Độ trễ chữ đầu tiên):** Thời gian từ lúc người dùng bắt đầu phát âm từ đầu tiên cho đến khi ký tự/từ đầu tiên hiện lên màn hình. Chỉ số này là tổng của 3 thành phần:
+   $$L_{\text{first}} = T_{\text{chunk}} + T_{\text{lookahead}} + T_{\text{compute}}(p95)$$
+   Ví dụ: dù thời gian tính toán trên máy chỉ là `30 ms`, nếu mô hình cần `chunk = 320 ms` và `lookahead = 160 ms`, thì người dùng vẫn phải chờ tối thiểu `510 ms` mới thấy chữ đầu tiên.
+2. **Chunk Compute Tail Latency (`p95`, `p99`):** Mỗi chunk âm thanh đến đều đặn sau mỗi `chunk_ms` (ví dụ `160 ms`). Nếu thời gian tính trung bình là `40 ms` (`RTF = 0.25`), nhưng `p99 = 210 ms > 160 ms` (do CPU bị tranh chấp, GC pause hoặc burst traffic), hàng đợi chunk bắt đầu bị ùn tắc (queue buildup) và độ trễ trôi dần từ vài trăm mili-giây lên vài giây.
+3. **Endpoint / Finalization Latency:** Thời gian từ lúc người dùng ngừng nói cho đến khi hệ thống chốt câu (`is_final = true`) để đẩy sang LLM hoặc hệ thống đối thoại. Nếu đặt ngưỡng im lặng endpoint quá dài (`1200 ms`), voicebot trả lời chậm chạp; nếu đặt quá ngắn (`300 ms`), hệ thống cắt ngang khi người dùng mới lấy hơi giữa câu.
+4. **Partial Flicker / UER (Unstable Emission Rate):** Tỷ lệ các từ đã hiển thị trên màn hình (partial hypothesis) nhưng bị sửa đổi hoặc xóa đi ở chunk kế tiếp. Flicker trên `8-10%` làm mắt người đọc rất mỏi và làm rối các tầng xử lý phía sau (như dịch máy streaming hoặc phát hiện ý định sớm).
+
+## Dòng thời gian độ trễ của một phiên Streaming ASR
+
+```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#F8FAFC', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#CBD5E1', 'lineColor': '#475569', 'fontFamily': 'Inter, system-ui, sans-serif'}}}%%
+flowchart LR
+    T0["t = 0 ms<br/>Người dùng bắt đầu nói"]:::in --> T1["+ Chunk (160 ms)<br/>+ Lookahead (40 ms)<br/>Độ trễ thuật toán"]:::algo
+    T1 --> T2["+ Compute p95 (45 ms)<br/>Encoder + Decoder<br/>-> First-Token (~245 ms)"]:::comp
+    T2 --> T3["Vòng lặp Chunk<br/>Kiểm soát p99 < chunk_ms<br/>& Flicker UER <= 8%"]:::loop
+    T3 --> T4["Người dùng ngừng nói<br/>+ Endpoint Silence (800 ms)<br/>-> Final Transcript"]:::fin
+
+    classDef in fill:#EFF6FF,stroke:#2563EB,color:#1E3A8A,stroke-width:1.5px;
+    classDef algo fill:#FFFBEB,stroke:#D97706,color:#92400E,stroke-width:1.5px;
+    classDef comp fill:#ECFDF5,stroke:#059669,color:#065F46,stroke-width:1.5px;
+    classDef loop fill:#F5F3FF,stroke:#7C3AED,color:#4C1D95,stroke-width:1.5px;
+    classDef fin fill:#FEF2F2,stroke:#DC2626,color:#991B1B,stroke-width:1.5px;
+```
+
+## Công thức đo Partial Flicker (UER) và Ngưỡng bão hòa đa luồng
+
+### 1. Đo Partial Flicker (Unstable Emission Rate)
+
+Giả sử chuỗi kết quả tạm thời (partials) phát ra qua các chunk liên tiếp là $P_1, P_2, \dots, P_T$. Ở mỗi bước chuyển từ $P_{t-1}$ sang $P_t$, mọi từ thuộc tiền tố $P_{t-1}$ bị thay đổi nội dung hoặc bị rút lại (retracted) đều được tính là một lần chỉnh sửa bất ổn (`unstable_edit`):
+
+$$\text{UER} = \frac{\sum_{t=2}^{T} \text{UnstableEdits}(P_{t-1}, P_t)}{\sum_{t=2}^{T} |P_{t-1}|} \times 100\%$$
+
+Mô hình streaming có cơ chế **local agreement** hoặc **chunk-level monotonic RNN-T / Transducer** thường đạt `UER < 5%`, trong khi các mô hình chạy lại sliding-window decoder (như Whisper streaming không khóa prefix) dễ đạt `UER = 15% - 30%`.
+
+### 2. Ngưỡng quá tải đa luồng (Multi-stream Concurrency Knee)
+
+Một server streaming ASR hiếm khi chỉ phục vụ 1 người dùng. Khi số luồng đồng thời $N$ (concurrent WebSocket/gRPC streams) tăng từ `1 -> 4 -> 8 -> 16`, độ trễ `chunk p95` tăng chậm ở giai đoạn đầu rồi **bẻ gập dựng đứng** ngay khi vượt qua điểm gối (concurrency knee) của CPU/GPU. Công suất phục vụ an toàn (**Max Safe Concurrency**) của một máy chủ được định nghĩa là giá trị $N$ lớn nhất thỏa mãn đồng thời:
+
+$$\text{Chunk } p95(N) \le \text{Chunk Size}, \qquad \text{Chunk } p99(N) \le 1.15 \times \text{Chunk Size}$$
+
+## Thực hành CPU: Đo Latency Profile, Partial Flicker và Concurrency Knee
+
+Đoạn mã dưới đây chạy 3 hàm chuẩn trong `asr_bench.streaming_bench` để kiểm chứng toàn bộ hồ sơ Streaming trên CPU.
+
+```{python}
+from asr_bench.streaming_bench import (
+    compute_partial_flicker,
+    simulate_streaming_concurrency,
+    simulate_streaming_latency_profile,
+)
+
+# 1. Hồ sơ độ trễ Streaming (chunk 160 ms, lookahead 40 ms)
+prof = simulate_streaming_latency_profile(
+    chunk_ms=160.0,
+    lookahead_ms=40.0,
+    endpoint_silence_ms=800.0,
+    mean_compute_ms=28.0,
+    jitter_ms=10.0,
+    n_chunks=300,
+    seed=42,
+)
+print("=== 1. Hồ sơ độ trễ Streaming (Chunk = 160 ms) ===")
+for k, v in prof.items():
+    print(f"  {k:<24}: {v}")
+
+# 2. So sánh Partial Flicker giữa Streaming RNN-T ổn định và Sliding-window hay sửa chữ
+stable_partials = [
+    "tôi muốn",
+    "tôi muốn kiểm tra",
+    "tôi muốn kiểm tra đơn hàng",
+    "tôi muốn kiểm tra đơn hàng số tám",
+    "tôi muốn kiểm tra đơn hàng số tám bốn chín",
+]
+flickery_partials = [
+    "tôi mượn",
+    "tôi muốn kiểm cha",
+    "tôi muốn kiểm tra đơn hằng",
+    "tôi muốn kiểm tra đơn hàng sáu tám",
+    "tôi muốn kiểm tra đơn hàng số tám bốn chín",
+]
+
+f_stable = compute_partial_flicker(stable_partials)
+f_noisy = compute_partial_flicker(flickery_partials)
+print("\n=== 2. So sánh Partial Flicker (UER) ===")
+print(f"  RNN-T ổn định     : UER = {f_stable['flicker_rate_pct']:5.2f}% (edits={int(f_stable['unstable_edits'])})")
+print(f"  Sliding-window    : UER = {f_noisy['flicker_rate_pct']:5.2f}% (edits={int(f_noisy['unstable_edits'])})")
+
+# 3. Quét tải đa luồng (1 -> 16 concurrent streams)
+conc_rows = simulate_streaming_concurrency(
+    streams_grid=(1, 2, 4, 8, 12, 16, 20), chunk_ms=160.0, single_stream_ms=26.0
+)
+print("\n=== 3. Multi-stream Concurrency (SLA: Chunk p95 <= 160 ms) ===")
+print(f"{'Streams':>7} | {'p50 (ms)':>9} | {'p95 (ms)':>9} | {'Within SLA':>10}")
+print("-" * 46)
+for r in conc_rows:
+    status = "PASS" if r["within_sla"] else "FAIL"
+    print(f"{int(r['streams']):7d} | {r['chunk_p50_ms']:9.1f} | {r['chunk_p95_ms']:9.1f} | {status:>10}")
+```
+
+### Trực quan hóa: Phân phối Tail Latency và Đường cong bão hòa đa luồng
+
+```{python}
+#| code-fold: true
+#| fig-cap: "Bên trái: Phân phối độ trễ tính toán từng chunk và cấu trúc First-Token Latency. Bên phải: Điểm gãy bão hòa đa luồng so với ngưỡng SLA 160 ms."
+import matplotlib.pyplot as plt
+import numpy as np
+
+from asr_bench.plotting import PALETTE, add_badge, apply_publication_style, style_axes
+from asr_bench.streaming_bench import simulate_streaming_concurrency
+
+apply_publication_style()
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.8))
+
+# Panel 1: Stacked latency budget comparison across 3 streaming architectures
+configs = ["Chunk 80ms\n(Low-latency)", "Chunk 160ms\n(Cân bằng)", "Chunk 320ms\n(Accuracy cao)"]
+chunk_part = np.array([80.0, 160.0, 320.0])
+look_part = np.array([40.0, 40.0, 80.0])
+comp_p95 = np.array([38.0, 46.0, 62.0])
+
+xc = np.arange(len(configs))
+ax1.bar(xc, chunk_part, width=0.46, label="Chunk accumulation", color=PALETTE["blue"])
+ax1.bar(xc, look_part, width=0.46, bottom=chunk_part, label="Algorithmic lookahead", color=PALETTE["amber"])
+ax1.bar(xc, comp_p95, width=0.46, bottom=chunk_part + look_part, label="Compute p95", color=PALETTE["teal"])
+
+tots = chunk_part + look_part + comp_p95
+for i, t in enumerate(tots):
+    ax1.text(i, t + 10.0, f"{t:.0f} ms", ha="center", va="bottom", fontsize=8.8, fontweight="bold")
+
+ax1.axhline(300.0, ls="--", lw=1.3, color=PALETTE["rose"], alpha=0.85)
+ax1.text(0.05, 310.0, "Ngưỡng phản hồi nhanh 300 ms", fontsize=8.2, color=PALETTE["rose"])
+
+style_axes(
+    ax1,
+    title="Cấu trúc First-Token Latency (p95) theo cấu hình Chunk",
+    ylabel="Độ trễ (ms)",
+)
+ax1.set_xticks(xc)
+ax1.set_xticklabels(configs, fontsize=8.6)
+ax1.set_ylim(0, 540)
+ax1.legend(frameon=False, loc="upper left", fontsize=8.3)
+
+# Panel 2: Multi-stream Concurrency p50 vs p95 against 160ms SLA
+rows = simulate_streaming_concurrency(
+    streams_grid=(1, 2, 4, 8, 12, 16, 20), chunk_ms=160.0, single_stream_ms=26.0
+)
+st = [int(r["streams"]) for r in rows]
+p50s = [r["chunk_p50_ms"] for r in rows]
+p95s = [r["chunk_p95_ms"] for r in rows]
+
+ax2.plot(st, p50s, marker="s", lw=2.0, color=PALETTE["blue"], label="Chunk p50 (ms)")
+ax2.plot(st, p95s, marker="o", lw=2.4, color=PALETTE["rose"], label="Chunk p95 (ms)")
+ax2.axhline(160.0, ls="--", lw=1.5, color=PALETTE["amber"], label="Giới hạn SLA (160 ms)")
+ax2.fill_between(st, 160.0, max(p95s) * 1.15, color=PALETTE["rose"], alpha=0.07)
+
+style_axes(
+    ax2,
+    title="Độ trễ Streaming dưới tải đa luồng (Concurrency Knee)",
+    xlabel="Số luồng đồng thời (Concurrent Streams)",
+    ylabel="Độ trễ xử lý mỗi chunk (ms)",
+)
+ax2.set_ylim(0, max(p95s) * 1.15)
+ax2.legend(frameon=False, loc="upper left", fontsize=8.4)
+add_badge(ax2, "Vượt SLA trên 16 luồng", color=PALETTE["rose"], x=0.98, y=0.06, ha="right", va="bottom")
+
+fig.tight_layout(pad=1.8)
+plt.show()
+```
+
+::: {.callout-warning}
+### Cạm bẫy kinh điển: Benchmark Streaming bằng vòng lặp đọc file WAV tối đa tốc độ
+Nhiều lập trình viên benchmark streaming bằng cách cắt file WAV thành các chunk 160 ms rồi chạy vòng `for` đẩy liên tiếp vào mô hình mà **không có bộ điều nhịp thời gian thực (real-time pacing)**. Cách đo này biến bài toán Streaming thành Offline batch-1, hoàn toàn không phát hiện được hiện tượng tụt pha, tranh chấp CPU/cache giữa các phiên đồng thời hay độ trễ chờ mạng/buffer. Harness Streaming chuẩn phải phát audio theo đúng nhịp đồng hồ thực (hoặc mô phỏng arrival timestamps chính xác).
+:::
+
+::: {.callout-tip}
+### Cheat Sheet: Ngưỡng SLA thực tế cho Streaming ASR tiếng Việt
+- **First-Token Latency (p95):** `<= 300 ms` cho voicebot hội thoại tự nhiên; `<= 500 ms` cho live caption.
+- **Chunk Compute `p95`:** Bắt buộc `< 0.75 * chunk_ms` ở mức tải cực đại (để lại biên an toàn 25% cho OS jitter).
+- **Endpoint Latency:** `500 - 800 ms` tùy nhịp nói (nên kết hợp Semantic Endpointing để không cắt giữa câu).
+- **Partial Flicker (UER):** `<= 8.0%` (lý tưởng `<= 4.0%`).
+- **Max Safe Concurrency:** Ghi rõ số luồng đồng thời tối đa trên 1 CPU/GPU node trước khi `p95` vượt `chunk_ms`.
+:::
+
+## Bài tập tự kiểm tra
+
+1. Một mô hình Streaming có `chunk_ms = 160 ms`, `lookahead_ms = 80 ms`, `compute_p50 = 35 ms`, `compute_p95 = 70 ms`. Hãy tính `First-Token Latency p95`.
+2. Tại sao một mô hình Streaming đạt `WER = 7.4%` nhưng `UER (Flicker) = 18%` vẫn thường bị từ chối khi tích hợp vào trợ lý giọng nói hoặc hệ thống dịch đồng thời?
+
+<details>
+<summary>Xem gợi ý đáp án</summary>
+
+1. $\text{First-Token p95} = 160 + 80 + 70 = 310\text{ ms}$.
+2. Vì `UER = 18%` nghĩa là cứ khoảng 5 từ đã phát ra thì có gần 1 từ bị sửa lại ở các chunk sau. Người dùng xem phụ đề sẽ thấy chữ nhảy liên tục gây khó đọc, còn tầng downstream (dịch máy streaming hoặc NLU kích hoạt sớm) sẽ nhận phải từ sai và phải hủy/chạy lại tác vụ liên tục, làm tăng độ trễ tổng thể.
+
+</details>
+
+## Tài liệu tham khảo
+
+- Shangguan, Y., et al. (2021). *Dissecting User-Perceived Latency of On-Device E2E Speech Recognition*. Proc. Interspeech 2021, pp. 4553-4557.
+- Yao, Z., et al. (2024). *Zipformer: A faster and better encoder for automatic speech recognition*. ICLR 2024 (streaming chunked causal architecture).
+- Macháček, D., Dabre, R., & Bojar, O. (2023). *Turning Whisper into Real-Time Transcription System* (LocalAgreement policy & latency/flicker trade-off). IJCNLP-AACL 2023.

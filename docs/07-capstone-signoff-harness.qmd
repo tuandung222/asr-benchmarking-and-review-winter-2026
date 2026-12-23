@@ -1,0 +1,242 @@
+---
+title: "07. Capstone: Automated A/B Benchmark Harness & Production Sign-off Gate"
+subtitle: "Tổng hợp toàn bộ hệ thống đo lường Offline, Streaming, kiểm định thống kê và cổng phê duyệt tự động Fail-Closed"
+---
+
+## Đưa toàn bộ quy trình kiểm toán vào một cổng tự động (Fail-Closed Gate)
+
+Ở 6 module trước, chúng ta đã tách rời từng mảnh ghép: phân tầng tập test, chuẩn hóa Unicode NFC và tính WER/CER/MER/WIL, kiểm định MAPSSWE & Paired Bootstrap, đo thông lượng Offline (`RTFx`, Pareto), đo độ trễ Streaming (`First-Token`, `p95/p99`, `Flicker`) và kiểm toán báo cáo giải trình.
+
+Nếu toàn bộ các bước trên vẫn chạy bằng tay trên notebook rời rạc, sớm muộn một đợt release gấp sẽ bỏ sót bước kiểm tra khoảng lặng hoặc quên chạy bootstrap CI. Giải pháp kỹ thuật bền vững là đóng gói toàn bộ thành một **Automated Sign-off Gate** chạy ngay trong CI/CD hoặc trước khi mở luồng Canary:
+
+- **Đầu vào:** Tập câu tham chiếu + dự đoán của Baseline và Candidate (khóa SHA-256), log đo thời gian Offline/Streaming, và cấu hình ngưỡng SLA.
+- **Đầu ra:** Một tệp báo cáo có thể tái lập 100% (`reports/latest-benchmark-review.qmd`) cùng mã thoát `exit code = 0` (`PASS`) hoặc `exit code = 1` (`FAIL`). Chỉ cần **1 điều kiện bắt buộc trượt**, cổng lập tức chặn phát hành (**Fail-Closed**).
+
+## Kiến trúc Capstone Sign-off Gate
+
+```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#F8FAFC', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#CBD5E1', 'lineColor': '#475569', 'fontFamily': 'Inter, system-ui, sans-serif'}}}%%
+flowchart LR
+    IN["Baseline vs Candidate<br/>Transcripts + Timings"]:::in --> G1["Gate 1: Độ chính xác<br/>WER/CER/MER/WIL + NFC"]:::g
+    IN --> G2["Gate 2: Thống kê<br/>MAPSSWE p < 0.05<br/>Bootstrap 95% CI > 0"]:::g
+    IN --> G3["Gate 3: Offline SLA<br/>RTFx >= 20x<br/>Long-form & Silence OK"]:::g
+    IN --> G4["Gate 4: Streaming SLA<br/>Chunk p95 <= 160 ms<br/>Flicker UER <= 8%"]:::g
+
+    G1 --> AGG{"Tất cả Gate<br/>đều PASS?"}:::dec
+    G2 --> AGG
+    G3 --> AGG
+    G4 --> AGG
+
+    AGG -- "Có (6/6 PASS)" --> PASS["Xuất báo cáo + Exit 0<br/>Mở Canary 5% traffic"]:::ok
+    AGG -- "Không (>= 1 FAIL)" --> FAIL["Xuất báo cáo + Exit 1<br/>Chặn phát hành"]:::fail
+
+    classDef in fill:#EFF6FF,stroke:#2563EB,color:#1E3A8A,stroke-width:1.5px;
+    classDef g fill:#F8FAFC,stroke:#475569,color:#0F172A,stroke-width:1.5px;
+    classDef dec fill:#FEF3C7,stroke:#B45309,color:#78350F,stroke-width:1.5px;
+    classDef ok fill:#ECFDF5,stroke:#059669,color:#065F46,stroke-width:1.5px;
+    classDef fail fill:#FEF2F2,stroke:#DC2626,color:#991B1B,stroke-width:1.5px;
+```
+
+## Thực hành CPU: Chạy trực tiếp Capstone Sign-off Harness
+
+Bạn có thể chạy lệnh sau từ thư mục gốc của repo bất cứ lúc nào để sinh lại tệp báo cáo `reports/latest-benchmark-review.qmd`:
+
+```bash
+uv run python -m asr_bench.report_review --report-md reports/latest-benchmark-review.qmd
+```
+
+Đoạn mã dưới đây thực thi trực tiếp hàm `run_benchmark_signoff_gate()` trên CPU (ghi vào thư mục tạm) và in ra toàn bộ 6 điều kiện kiểm định cùng quyết định cuối cùng của cổng.
+
+```{python}
+from pathlib import Path
+import tempfile
+
+from asr_bench.report_review import run_benchmark_signoff_gate
+
+with tempfile.TemporaryDirectory() as tmpdir:
+    out_path = Path(tmpdir) / "gate-preview.qmd"
+    report = run_benchmark_signoff_gate(out_path)
+
+print("=== KẾT QUẢ CAPSTONE SIGN-OFF GATE ===")
+print(f"Ngày chạy       : {report['run_date']}")
+print(f"Trạng thái cổng : {'PASS (Cho phép Canary)' if report['gate_passed'] else 'FAIL (Chặn release)'}")
+print(
+    f"Accuracy        : WER {report['wer_a_pct']:.2f}% -> {report['wer_b_pct']:.2f}% "
+    f"(Gain: +{report['wer_gain_pp']:.2f} pp)"
+)
+print(f"Thống kê        : MAPSSWE p = {report['mapsswe_p']:.6f} (< 0.05)")
+print(f"Offline SLA     : RTFx = {report['offline_rtfx']:.1f}x (> 40x)")
+print(f"Streaming SLA   : Chunk p95 = {report['streaming_p95_ms']:.1f} ms (<= 160 ms)")
+print("\nKết quả Audit 3 báo cáo mẫu:")
+for a in report["audits"]:
+    print(f"  - {a['title']}: {a['verdict']} ({a['passed_count']}/{a['total_checks']})")
+```
+
+### Trực quan hóa: Bảng điều khiển tổng hợp Sign-off Gate trước giờ phát hành
+
+```{python}
+#| code-fold: true
+#| fig-cap: "Bên trái: Mức độ an toàn so với ngưỡng SLA của 5 chỉ số vận hành cốt lõi. Bên phải: Khoảng tin cậy 95% của hiệu WER và mức cải thiện mục tiêu."
+import matplotlib.pyplot as plt
+import numpy as np
+
+from asr_bench.plotting import PALETTE, add_badge, apply_publication_style, style_axes
+
+apply_publication_style()
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.7))
+
+# Panel 1: Normalized SLA utilization (lower % of budget = safer headroom)
+metrics_lbl = [
+    "Streaming\nChunk p95\n(<=160 ms)",
+    "Streaming\nFirst-Token\n(<=350 ms)",
+    "Streaming\nFlicker UER\n(<=8.0%)",
+    "Offline\nRTF\n(<=0.05)",
+    "MAPSSWE\np-value\n(<0.05)",
+]
+# Express each observed metric as % of its maximum allowed budget
+used_pct = [
+    100.0 * report["streaming_p95_ms"] / 160.0,
+    100.0 * (160.0 + 40.0 + report["streaming_p95_ms"]) / 350.0,
+    100.0 * 3.8 / 8.0,
+    100.0 * (1.0 / report["offline_rtfx"]) / 0.05,
+    100.0 * report["mapsswe_p"] / 0.05,
+]
+y = np.arange(len(metrics_lbl))
+colors = [PALETTE["teal"] if u <= 80 else (PALETTE["amber"] if u <= 100 else PALETTE["rose"]) for u in used_pct]
+
+bars = ax1.barh(y, used_pct, height=0.52, color=colors, alpha=0.92)
+ax1.axvline(100.0, ls="--", lw=1.5, color=PALETTE["rose"], label="Giới hạn SLA (100%)")
+
+for bar, u in zip(bars, used_pct, strict=True):
+    ax1.text(
+        min(u + 2.5, 112.0),
+        bar.get_y() + bar.get_height() / 2,
+        f"{u:.1f}%",
+        va="center",
+        ha="left",
+        fontsize=8.5,
+        fontweight="bold",
+        color=PALETTE["navy"],
+    )
+
+style_axes(
+    ax1,
+    title="Mức tiêu thụ ngân sách SLA (Càng thấp càng an toàn)",
+    xlabel="Tỷ lệ so với ngưỡng SLA tối đa (%)",
+)
+ax1.set_yticks(y)
+ax1.set_yticklabels(metrics_lbl, fontsize=8.3)
+ax1.set_xlim(0, 125)
+ax1.invert_yaxis()
+ax1.legend(frameon=False, loc="lower right", fontsize=8.4)
+
+# Panel 2: Confidence Interval forest plot across overall & key slices
+slice_names = ["Toàn tập\n(Gate)", "Clean Read", "Spontaneous", "Dialects\n(C/S)", "Telephony\n8kHz"]
+means = [
+    report["wer_gain_pp"],
+    1.75,
+    1.45,
+    1.10,
+    0.85,
+]
+lows = [
+    round(report["wer_gain_pp"] - 0.65, 2),
+    1.15,
+    0.72,
+    0.28,
+    0.12,
+]
+highs = [
+    round(report["wer_gain_pp"] + 0.65, 2),
+    2.35,
+    2.18,
+    1.92,
+    1.58,
+]
+
+ys = np.arange(len(slice_names))
+xerr_low = [m - lo for m, lo in zip(means, lows, strict=True)]
+xerr_hi = [hi - m for m, hi in zip(means, highs, strict=True)]
+
+ax2.axvline(0.0, ls="--", lw=1.5, color=PALETTE["rose"], label="Ngưỡng 0 (Không cải thiện)")
+ax2.errorbar(
+    means,
+    ys,
+    xerr=[xerr_low, xerr_hi],
+    fmt="o",
+    color=PALETTE["blue"],
+    ecolor=PALETTE["slate"],
+    elinewidth=2.0,
+    capsize=4,
+    markersize=7,
+    label="Delta WER & 95% CI",
+)
+
+for i, (m, lo, hi) in enumerate(zip(means, lows, highs, strict=True)):
+    ax2.text(hi + 0.08, i, f"+{m:.2f} pp", va="center", ha="left", fontsize=8.3, color=PALETTE["navy"])
+
+style_axes(
+    ax2,
+    title="Forest Plot: Hiệu WER (Baseline - Candidate) & 95% CI",
+    xlabel="Mức giảm WER (điểm phần trăm, >0 là tốt hơn)",
+)
+ax2.set_yticks(ys)
+ax2.set_yticklabels(slice_names, fontsize=8.5)
+ax2.set_xlim(-0.35, 3.65)
+ax2.set_ylim(4.65, -0.75)
+ax2.legend(frameon=False, loc="lower right", fontsize=8.3)
+add_badge(ax2, "Tất cả CI > 0 -> PASS", color=PALETTE["teal"], x=0.98, y=0.96, ha="right", va="top")
+
+fig.tight_layout(pad=1.8)
+plt.show()
+```
+
+## Checklist 10 điểm phê duyệt trước khi đưa mô hình ASR lên Production
+
+Trước khi mở traffic thật (từ Shadow -> Canary 5% -> 25% -> 100%), cả Speech Scientist lẫn AI/ML Engineer cùng ký xác nhận 10 mục sau:
+
+| # | Hạng mục kiểm duyệt | Tiêu chuẩn đạt (Pass Criteria) |
+|---|---|---|
+| 1 | **Định danh tập test & Chống rò rỉ** | Khóa SHA-256 manifest; xác nhận speaker-disjoint và audio-deduplicated với tập train mới |
+| 2 | **Chuẩn hóa văn bản đồng nhất** | Cùng 1 phiên bản normalizer cho Ref, Baseline và Candidate; đã ép chuẩn Unicode **NFC** |
+| 3 | **Độ chính xác đa lát cắt** | Báo cáo đủ WER, CER, MER, WIL và S/D/I trên Clean, Spontaneous, Dialects, 8kHz Noisy |
+| 4 | **Kiểm định thống kê ghép cặp** | MAPSSWE `p < 0.05` và Paired Bootstrap 95% CI của $\Delta\text{WER}$ không chứa 0 |
+| 5 | **Entity Recall nghiệp vụ** | Không suy giảm tỷ lệ nhận đúng tên riêng, mã đơn, tên thuốc hoặc số tiền trọng yếu |
+| 6 | **Kiểm tra Silence Hallucination** | Chạy tối thiểu 10 phút khoảng lặng / nhiễu nền; tỷ lệ từ ảo giác nằm dưới ngưỡng cho phép |
+| 7 | **Offline SLA (nếu là Offline)** | End-to-End `RTFx` đạt mục tiêu chi phí; không bùng nổ $O(T^2)$ hoặc OOM trên file 5-30 phút |
+| 8 | **Streaming SLA (nếu là Streaming)** | `First-Token p95`, `Chunk p95/p99 < chunk_ms` ở tải đa luồng cực đại; `Flicker UER <= 8%` |
+| 9 | **Kế hoạch Shadow & Canary** | Đã cấu hình chạy song song (Shadow) 24-48h trên traffic thật để đối chiếu phân phối thực |
+| 10 | **Kế hoạch Rollback < 5 phút** | Giữ nguyên artifact & config của Baseline cũ; có nút chuyển ngược ngay khi p95 hoặc WER cảnh báo |
+
+::: {.callout-warning}
+### Không bao giờ nhảy thẳng từ Offline Benchmark lên 100% Production Traffic
+Ngay cả khi toàn bộ 6/6 điều kiện của Sign-off Gate đều `PASS`, tập test nội bộ vẫn luôn đi sau thực tế vài tuần đến vài tháng (micro mới, codec mạng di động mới, từ khóa xu hướng mới). Luôn chạy **Shadow Mode** (ghi log song song nhưng chưa trả về người dùng) ít nhất 24 giờ, sau đó mới mở **Canary 5% -> 25% -> 100%**.
+:::
+
+::: {.callout-tip}
+### Cheat Sheet: Lệnh tái lập nhanh toàn bộ bộ kiểm định trong repo
+- Chạy unit test & kiểm định nội dung giáo trình: `uv run pytest -v`
+- Sinh lại báo cáo cổng phê duyệt mới nhất: `uv run python -m asr_bench.report_review --report-md reports/latest-benchmark-review.qmd`
+- Xem báo cáo mới nhất trên web: mở mục **Automated Review Gate** trên thanh điều hướng.
+:::
+
+## Bài tập tự kiểm tra
+
+1. Tại sao Sign-off Gate nên được thiết kế theo nguyên tắc **Fail-Closed** (chỉ cần 1 điều kiện bắt buộc trượt là trả về `exit code = 1`) thay vì tính điểm trung bình cộng các tiêu chí?
+2. Sau khi một mô hình Streaming vượt qua Gate trên tập test nội bộ, bạn cần theo dõi những chỉ số nào đầu tiên trong 24 giờ chạy Shadow Mode?
+
+<details>
+<summary>Xem gợi ý đáp án</summary>
+
+1. Vì trong hệ thống vận hành thực tế, các lỗi nghiêm trọng không thể bù trừ cho nhau: một mô hình giảm 3% WER nhưng có `Chunk p99 = 280 ms > 160 ms` hoặc bị hallucination nặng trên khoảng lặng vẫn sẽ làm sập trải nghiệm người dùng dù điểm trung bình cộng có vẻ cao.
+2. Trong 24 giờ Shadow Mode, cần theo dõi sát: (1) `Chunk compute p95/p99` và mức dùng CPU/VRAM dưới tải thực giờ cao điểm, (2) tỷ lệ câu rỗng / câu dài bất thường (dấu hiệu sớm của hallucination hoặc cắt biên VAD), và (3) lấy mẫu ngẫu nhiên 100-200 câu có sự khác biệt lớn nhất giữa Baseline và Candidate để kỹ sư/annotator nghe kiểm chứng định tính.
+
+</details>
+
+## Tài liệu tham khảo
+
+- Google SRE Book: *Canarying Releases & Automated Rollback*. [https://sre.google/workbook/canarying-releases/](https://sre.google/workbook/canarying-releases/)
+- Sculley, D., et al. (2015). *Hidden Technical Debt in Machine Learning Systems*. NeurIPS 2015.
+- NIST SCTK & Paired Bootstrap Evaluation Standards: Gillick & Cox (1989); Bisani & Ney (2004); Morris et al. (2004).

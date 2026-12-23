@@ -1,0 +1,208 @@
+---
+title: "06. Hướng dẫn đọc, thẩm định & phản biện báo cáo giải trình của Speech Scientist"
+subtitle: "Quy trình rà soát trong 15 phút, 8 dấu hiệu 'làm đẹp số' và bộ câu hỏi phản biện trực diện trước khi ký duyệt"
+---
+
+## Tại sao kỹ sư vận hành và Tech Lead cần biết đọc báo cáo Speech Scientist?
+
+Khi một Speech Scientist hoàn thành chu kỳ huấn luyện mới (ví dụ: thêm 2.000 giờ dữ liệu pseudo-label, đổi kiến trúc encoder hoặc tinh chỉnh Language Model), họ sẽ gửi một **Báo cáo giải trình nâng cấp mô hình (Model Promotion / Technical Report)** để đề nghị thay thế mô hình Baseline đang chạy trên production.
+
+Mục tiêu của buổi review báo cáo **không phải** là bắt bẻ học thuật, mà là trả lời câu hỏi quản trị rủi ro: *"Nếu bấm nút deploy mô hình này vào ngày mai, có rủi ro ẩn nào làm tăng WER thực tế, sinh ảo giác, chậm hệ thống hoặc đội chi phí hạ tầng không?"*
+
+Thực tế cho thấy, một báo cáo dài 15 trang vẫn có thể che giấu các lỗ hổng nghiêm trọng nếu người đọc chỉ nhìn vào bảng tóm tắt ở trang đầu. Module này trang bị cho bạn **quy trình rà soát 15 phút (4 bước)** và **8 cờ đỏ (Red Flags)** giúp phát hiện ngay mọi điểm thiếu minh bạch.
+
+## Quy trình thẩm định báo cáo trong 15 phút
+
+```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#F8FAFC', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#CBD5E1', 'lineColor': '#475569', 'fontFamily': 'Inter, system-ui, sans-serif'}}}%%
+flowchart TD
+    S1["Phút 0-3: Kiểm tra Điều kiện Biên<br/>Test set SHA-256? Normalizer đồng nhất?<br/>Unicode NFC? Leakage check?"]:::step1 --> S2["Phút 3-7: Kiểm tra Thống kê & Lát cắt<br/>Có p-value (MAPSSWE) & Bootstrap 95% CI?<br/>Có tách Clean / Noisy 8kHz / Dialects / Silence?"]:::step2
+    S2 --> S3["Phút 7-11: Kiểm tra Phân rã Lỗi & Nghiệp vụ<br/>Bảng S/D/I có tăng Ins (ảo giác) không?<br/>Entity Recall tên riêng/số liệu ra sao?"]:::step3
+    S3 --> S4["Phút 11-15: Kiểm tra SLA Hệ thống<br/>Offline: End-to-End RTFx, VRAM, Long-form?<br/>Streaming: First-Token, p95/p99, Flicker UER?"]:::step4
+    S4 --> D{"Kết luận Sign-off"}:::dec
+    D -- "Đạt 8/8 (Offline) hoặc 9/9 (Streaming)" --> OK["APPROVE<br/>Đưa vào Canary / Shadow"]:::ok
+    D -- "Thiếu 1-2 tiêu chí nhỏ" --> REV["REVISE<br/>Yêu cầu chạy bổ sung & giải trình"]:::rev
+    D -- "Hỏng >= 3 tiêu chí hoặc có Cờ Đỏ" --> REJ["REJECT<br/>Chặn phát hành ngay"]:::rej
+
+    classDef step1 fill:#EFF6FF,stroke:#2563EB,color:#1E3A8A,stroke-width:1.5px;
+    classDef step2 fill:#F5F3FF,stroke:#7C3AED,color:#4C1D95,stroke-width:1.5px;
+    classDef step3 fill:#FFFBEB,stroke:#D97706,color:#92400E,stroke-width:1.5px;
+    classDef step4 fill:#ECFEFF,stroke:#0891B2,color:#155E75,stroke-width:1.5px;
+    classDef dec fill:#FEF3C7,stroke:#B45309,color:#78350F,stroke-width:1.5px;
+    classDef ok fill:#ECFDF5,stroke:#059669,color:#065F46,stroke-width:1.5px;
+    classDef rev fill:#FFF7ED,stroke:#EA580C,color:#9A3412,stroke-width:1.5px;
+    classDef rej fill:#FEF2F2,stroke:#DC2626,color:#991B1B,stroke-width:1.5px;
+```
+
+## 8 Dấu hiệu "Làm đẹp số" (Red Flags) & Câu hỏi phản biện trực diện
+
+Dưới đây là 8 lỗi hay gặp nhất trong các báo cáo giải trình ASR và câu hỏi bạn nên đặt ngay trong buổi review:
+
+| # | Dấu hiệu Cờ Đỏ trong báo cáo | Bản chất rủi ro ẩn giấu | Câu hỏi phản biện trực diện cần đặt ra |
+|---|---|---|---|
+| **1** | Chỉ báo cáo **1 con số WER trung bình** cho toàn bộ tập test | Tập test bị lệch về giọng đọc sạch; lát cắt nhiễu 8 kHz hoặc giọng miền Trung/Nam có thể đã tệ đi mạnh | *"Cho tôi xem bảng WER/CER tách theo từng lát cắt: Clean, Spontaneous, Dialects, 8kHz Noisy và Silence."* |
+| **2** | Khoác áo **"giảm 0.5% WER"** nhưng **không có `p-value` hay 95% CI** | Mức giảm nằm gọn trong sai số ngẫu nhiên của tập test nhỏ | *"Tập test này có bao nhiêu câu và bao nhiêu từ? Chạy MAPSSWE và Paired Bootstrap 95% CI thì `p-value` bằng bao nhiêu?"* |
+| **3** | Baseline và Candidate chạy **khác Text Normalizer** hoặc khác bản ghép dấu | Điểm WER giảm giả tạo 1-2% do quy tắc xử lý số, dấu câu hoặc Unicode NFC/NFD | *"Cả Baseline và Candidate có chạy qua cùng đúng 1 commit code của hàm chuẩn hóa văn bản và ép chuẩn Unicode NFC không?"* |
+| **4** | Không có bảng **S / D / I** và không kiểm tra **Silence Hallucination** | Mô hình mới có thể giảm Deletion ở câu ngắn nhưng lại tự bịa chữ trên khoảng lặng | *"Tỷ lệ Insertion thay đổi thế nào? Khi đưa 10 phút âm thanh nhiễu nền không lời vào, mô hình sinh ra bao nhiêu từ?"* |
+| **5** | So sánh **Candidate có External LM / Beam=10** với **Baseline Greedy** | Đánh tráo lợi ích của mô hình âm học với chi phí giải mã nặng hơn gấp 5 lần | *"Nếu giữ nguyên cấu hình giải mã (cùng beam size và LM) thì bản thân checkpoint mới thắng Baseline bao nhiêu % WER?"* |
+| **6** | Báo cáo **Offline RTFx** chỉ đo `model.forward()` không kèm VAD & decode | Khi triển khai thật, CPU decode audio và VAD trở thành nút cổ chai, làm tốc độ tụt một nửa | *"Con số RTFx này là model-only hay End-to-End? Đo ở batch size mấy, peak VRAM bao nhiêu và có `cuda.synchronize()` chưa?"* |
+| **7** | Báo cáo **Streaming** chỉ ghi `RTF` trung bình, bỏ qua `p95/p99` và `Flicker` | Trải nghiệm thực tế bị giật chữ liên tục hoặc tích tụ hàng đợi khi nhiều người dùng cùng lúc | *"Chunk `p95/p99` ở tải 12 luồng đồng thời là bao nhiêu? Tỷ lệ Partial Flicker (UER) và First-Token Latency p95 là bao nhiêu?"* |
+| **8** | Không khai báo kiểm tra **rò rỉ tập test (Test Leakage)** sau khi thêm dữ liệu train mới | Thêm 2.000 giờ dữ liệu mới vô tình kéo trùng speaker hoặc bản ghi âm của tập test vào tập train | *"Đã chạy kiểm tra trùng `speaker_id`, audio fingerprint và 8-gram overlap giữa tập train mới và tập test chuẩn chưa?"* |
+
+## Thực hành CPU: Chạy bộ kiểm toán tự động trên 3 bản báo cáo mẫu
+
+Module `asr_bench.report_review` cài đặt sẵn 3 hồ sơ báo cáo giải trình điển hình (`SAMPLE_SCIENTIST_REPORTS`) đại diện cho 3 tình huống thực tế: **Case A (APPROVE)**, **Case B (REJECT - báo cáo làm đẹp số)** và **Case C (REVISE - đẹp WER nhưng vượt ngân sách latency & flicker)**.
+
+```{python}
+from asr_bench.report_review import SAMPLE_SCIENTIST_REPORTS, audit_scientist_report
+
+for sub in SAMPLE_SCIENTIST_REPORTS:
+    res = audit_scientist_report(sub)
+    delta = sub.wer_baseline_pct - sub.wer_candidate_pct
+    print(f"=== {res['title']} ===")
+    print(
+        f"  Chế độ: {sub.mode.upper()} | WER: {sub.wer_baseline_pct:.1f}% -> "
+        f"{sub.wer_candidate_pct:.1f}% (giảm {delta:+.1f} pp)"
+    )
+    print(
+        f"  Kết quả kiểm toán: {res['verdict']} "
+        f"({res['passed_count']}/{res['total_checks']} tiêu chí đạt)"
+    )
+    if res["failed_checks"]:
+        print("  Các mục trượt:", ", ".join(res["failed_checks"]))
+    else:
+        print("  Các mục trượt: Không có (đủ điều kiện đưa vào Canary)")
+    print()
+```
+
+### Giải phẫu nhanh 3 tình huống thực tế
+
+- **Case A (`Zipformer-vi v2.1`, Streaming -> `APPROVE`):** Đạt trọn vẹn `9/9` tiêu chí. Giảm `1.5 pp` WER với `p = 0.0021`, 95% CI loại trừ 0, đã kiểm tra lát cắt, khoảng lặng, NFC, chống rò rỉ, `p95 = 54 ms <= 160 ms` và `Flicker = 3.8% <= 8.0%`.
+- **Case B (`Whisper-FT v1.3`, Offline -> `REJECT`):** Đạt vỏn vẹn `1/8` tiêu chí. Dù tuyên bố giảm `1.2 pp` WER, báo cáo thiếu hoàn toàn kiểm định thống kê, không tách lát cắt, không kiểm tra khoảng lặng, dùng normalizer không đồng nhất, chưa kiểm tra rò rỉ và bỏ trống số liệu độ trễ. Đây là mẫu báo cáo bắt buộc phải trả về ngay lập tức.
+- **Case C (`FastConformer-TDT v3`, Streaming -> `REVISE`):** Đạt `7/9` tiêu chí. Phần khoa học dữ liệu làm rất chặt chẽ (`p = 0.0084`, đủ lát cắt, sạch rò rỉ), nhưng vấp đúng 2 lỗi vận hành: `chunk p95 = 192 ms > 160 ms` và `Flicker = 12.4% > 8.0%`. Hướng xử lý là yêu cầu tối ưu hóa lượng tử hóa (INT8/FP16) hoặc chỉnh tham số lookahead/beam trước khi phát hành lại.
+
+### Trực quan hóa: Ma trận điểm kiểm toán 3 bản báo cáo giải trình
+
+```{python}
+#| code-fold: true
+#| fig-cap: "Bên trái: Ma trận Đạt/Trượt của 3 báo cáo giải trình trên các tiêu chí bắt buộc. Bên phải: Đối chiếu mức giảm WER với tỷ lệ đạt chuẩn kiểm toán."
+import matplotlib.pyplot as plt
+import numpy as np
+
+from asr_bench.plotting import PALETTE, add_badge, apply_publication_style, style_axes
+from asr_bench.report_review import SAMPLE_SCIENTIST_REPORTS, audit_scientist_report
+
+apply_publication_style()
+
+results = [audit_scientist_report(s) for s in SAMPLE_SCIENTIST_REPORTS]
+check_keys = [
+    ("stat_significance_reported", "p-value < 0.05"),
+    ("bootstrap_ci_clean", "Bootstrap 95% CI"),
+    ("domain_and_noise_slices", "Tách lát cắt Domain"),
+    ("silence_hallucination_audited", "Kiểm tra khoảng lặng"),
+    ("identical_text_normalization", "Normalizer đồng nhất"),
+    ("vietnamese_nfc_verified", "Chuẩn hóa NFC"),
+    ("test_leakage_checked", "Chống rò rỉ Test"),
+    ("latency_p95_within_sla", "Latency p95 <= SLA"),
+]
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.9))
+
+# Panel 1: Pass/Fail matrix heatmap
+mat = np.zeros((len(check_keys), len(results)))
+for r_idx, (k, _) in enumerate(check_keys):
+    for c_idx, res in enumerate(results):
+        mat[r_idx, c_idx] = 1.0 if res["checks"].get(k, False) else 0.0
+
+cmap = plt.matplotlib.colors.ListedColormap(["#FEE2E2", "#D1FAE5"])
+ax1.imshow(mat, cmap=cmap, aspect="auto", vmin=0, vmax=1)
+
+for r_idx in range(len(check_keys)):
+    for c_idx in range(len(results)):
+        ok = mat[r_idx, c_idx] > 0.5
+        ax1.text(
+            c_idx,
+            r_idx,
+            "PASS" if ok else "FAIL",
+            ha="center",
+            va="center",
+            fontsize=8.3,
+            fontweight="bold",
+            color=PALETTE["teal"] if ok else PALETTE["rose"],
+        )
+
+ax1.set_xticks([0, 1, 2])
+ax1.set_xticklabels(["Case A\n(APPROVE)", "Case B\n(REJECT)", "Case C\n(REVISE)"], fontsize=8.8, fontweight="bold")
+ax1.set_yticks(range(len(check_keys)))
+ax1.set_yticklabels([lbl for _, lbl in check_keys], fontsize=8.4)
+ax1.set_title("Ma trận kiểm toán 8 tiêu chí cốt lõi", pad=10, fontweight="bold")
+for spine in ax1.spines.values():
+    spine.set_visible(False)
+
+# Panel 2: WER claim vs Audit pass rate
+names = ["Case A\nZipformer-vi", "Case B\nWhisper-FT", "Case C\nFastConformer"]
+pass_rates = [100.0 * r["passed_count"] / r["total_checks"] for r in results]
+wer_gains = [s.wer_baseline_pct - s.wer_candidate_pct for s in SAMPLE_SCIENTIST_REPORTS]
+bar_colors = [PALETTE["teal"], PALETTE["rose"], PALETTE["amber"]]
+
+x = np.arange(len(names))
+bars = ax2.bar(x, pass_rates, width=0.46, color=bar_colors, alpha=0.92)
+for i, (b, gain) in enumerate(zip(bars, wer_gains, strict=True)):
+    h = b.get_height()
+    ax2.text(
+        b.get_x() + b.get_width() / 2,
+        h + 2.5,
+        f"{h:.0f}% đạt\n(WER -{gain:.1f} pp)",
+        ha="center",
+        va="bottom",
+        fontsize=8.4,
+        fontweight="bold",
+        color=PALETTE["navy"],
+    )
+
+ax2.axhline(100.0, ls="--", lw=1.2, color=PALETTE["teal"], alpha=0.8)
+style_axes(
+    ax2,
+    title="WER giảm đẹp chưa chắc qua được cổng kiểm toán",
+    ylabel="Tỷ lệ tiêu chí kiểm toán đạt (%)",
+)
+ax2.set_xticks(x)
+ax2.set_xticklabels(names, fontsize=8.8)
+ax2.set_ylim(0, 122)
+add_badge(ax2, "Case B: giảm 1.2 pp nhưng REJECT", color=PALETTE["rose"], x=0.98, y=0.95, ha="right", va="top")
+
+fig.tight_layout(pad=1.8)
+plt.show()
+```
+
+::: {.callout-warning}
+### Lỗi tâm lý khi đọc báo cáo: "Hiệu ứng hào quang của mô hình lớn"
+Khi thấy một mô hình có số lượng tham số lớn hoặc tên tuổi nổi tiếng giảm mạnh WER trên tập Clean, người duyệt rất dễ bỏ qua các ô trống ở phần Latency, Peak VRAM và Silence Hallucination. Hãy luôn áp dụng nguyên tắc **Fail-Closed**: bất kỳ ô số liệu bắt buộc nào bị để trống đều mặc định tính là `FAIL` cho đến khi có bằng chứng đo thực tế.
+:::
+
+::: {.callout-tip}
+### Cheat Sheet: 3 câu hỏi "chốt hạ" trong mọi cuộc họp review mô hình ASR
+1. *"Nếu chỉ tính trên lát cắt khó nhất của khách hàng hiện tại (8 kHz / nhiễu / giọng vùng miền) và giữ đúng bộ chuẩn hóa NFC, mức giảm WER còn bao nhiêu và 95% CI có vượt qua 0 không?"*
+2. *"Trên 10 phút khoảng lặng hoặc nhiễu nền không có tiếng người, mô hình có sinh ra chữ ảo giác nào không?"*
+3. *"Ở mức tải production cao điểm, chi phí trên 1.000 giờ audio (Offline) hoặc `chunk p95` và `Flicker` (Streaming) thay đổi ra sao so với Baseline?"*
+:::
+
+## Bài tập tự kiểm tra
+
+1. Trong 3 hồ sơ ở trên, tại sao **Case C** nhận kết luận `REVISE` thay vì `REJECT` như **Case B**?
+2. Nếu một Speech Scientist gửi báo cáo chứng minh giảm 0.9% WER có `p = 0.003` nhưng bảng S/D/I cho thấy `Insertion` tăng gấp 3 lần trên lát cắt hội thoại tự nhiên, bạn nên yêu cầu kiểm tra bước nào tiếp theo?
+
+<details>
+<summary>Xem gợi ý đáp án</summary>
+
+1. Vì **Case C** đã vượt qua toàn bộ phần kiểm chứng khoa học và dữ liệu (ý nghĩa thống kê, lát cắt, chuẩn hóa đồng nhất, chống rò rỉ), chỉ trượt 2 chỉ số hệ thống (`latency_p95` và `flicker`) vốn có thể khắc phục bằng tinh chỉnh runtime/decoder. Ngược lại, **Case B** thiếu hẳn nền tảng bằng chứng (7/8 tiêu chí trượt), nên con số giảm WER không đáng tin cậy để tiếp tục thảo luận.
+2. Yêu cầu trích xuất 20-30 mẫu câu có `Insertion` cao nhất (Error Analysis định tính), kiểm tra đặc biệt các đoạn khoảng lặng/nhiễu nền và kiểm tra tham số `word_insertion_penalty` / `LM weight` của bộ giải mã để xác nhận mô hình có đang bị hallucination hay lặp từ hay không.
+
+</details>
+
+## Tài liệu tham khảo
+
+- Breck, E., et al. (2017). *The ML Test Score: A Rubric for ML Production Readiness and Technical Debt Reduction*. IEEE International Conference on Big Data.
+- Mitchell, M., et al. (2019). *Model Cards for Model Reporting*. ACM FAT* 2019 (chuẩn minh bạch lát cắt đánh giá và giới hạn mô hình).
+- NIST OpenASR Evaluation Plans & Scoring Guidelines: [https://www.nist.gov/itl/iad/mig/openasr-challenge](https://www.nist.gov/itl/iad/mig/openasr-challenge)

@@ -1,0 +1,23 @@
+---
+title: "Báo cáo Benchmark & Sign-off Gate (Tự động)"
+subtitle: "Kiểm định A/B Offline, Streaming và audit 3 báo cáo (2026-12-23)"
+---
+
+## 1. Kết quả Kiểm định Thống kê & Hiệu năng (A/B 400 câu)
+
+| Hạng mục | Kết quả | Trạng thái |
+| --- | ---: | :---: |
+| **WER A vs B (Paired Bootstrap 95% CI)** | `9.33% -> 7.79%` (`+1.54 pp`, CI `[0.55, 2.54]`) | `PASS` |
+| **MAPSSWE p-value (Gillick & Cox 1989)** | `p = 0.002503` (`Z = 3.023`) | `PASS` |
+| **Offline Throughput (RTFx / p95)** | `62.1x` (`p95 = 196.5 ms`) | `PASS` |
+| **Streaming Chunk Latency (chunk=160ms)** | `p95 = 50.6 ms`, `p99 = 58.8 ms` | `PASS` |
+
+## 2. Kết quả Audit 3 Báo cáo Giải trình của Speech Scientist
+
+| Hồ sơ báo cáo | Điểm đạt | Kết luận | Hạng mục chưa đạt |
+| --- | :---: | :---: | --- |
+| **Case A: Zipformer-vi v2.1 (Streaming, đủ kiểm định)** | `9/9` | `APPROVE` | Không có |
+| **Case B: Whisper-FT v1.3 (Offline, báo cáo làm đẹp số)** | `1/8` | `REJECT` | stat_significance_reported, bootstrap_ci_clean, domain_and_noise_slices, silence_hallucination_audited, identical_text_normalization, test_leakage_checked, latency_p95_within_sla |
+| **Case C: FastConformer-TDT v3 (Streaming, rủi ro tail latency)** | `7/9` | `REVISE` | latency_p95_within_sla, streaming_flicker_ok |
+
+**Tổng kết Sign-off Gate:** **`PASS`** (fail-closed CI).

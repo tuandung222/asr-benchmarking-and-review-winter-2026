@@ -1,0 +1,233 @@
+---
+title: "04. Benchmarking Offline (Non-streaming) ASR: RTF, RTFx, Batch & Long-form"
+subtitle: "Đo lường thông lượng thực, chi phí vận hành trên 1.000 giờ audio, đường cong bão hòa batch và đường biên Pareto"
+---
+
+## Bài toán của Offline (Non-streaming) ASR là bài toán thông lượng và chi phí
+
+Khác với Streaming (ưu tiên độ trễ từng mili-giây cho người đang nói), hệ thống **Offline ASR** xử lý các tệp ghi âm đã hoàn tất: cuộc gọi tổng đài sau khi cúp máy, video dài 30 phút, bản ghi âm cuộc họp hoặc kho dữ liệu hàng trăm nghìn giờ để gắn nhãn tự động (pseudo-labeling).
+
+Trong bài toán Offline, hai câu hỏi lớn nhất của kỹ sư vận hành và quản lý sản phẩm là:
+1. **Một GPU server (hoặc CPU node) xử lý được bao nhiêu giờ audio trong 1 giờ chạy máy?** (Quyết định trực tiếp chi phí cloud trên mỗi 1.000 giờ audio).
+2. **Khi đưa file dài 5-30 phút hoặc tăng batch size để ép tốc độ, chất lượng WER và bộ nhớ VRAM có bị sụp đổ không?**
+
+### Định nghĩa chuẩn: RTF, RTFx và Tail Latency theo từng clip
+
+Với một tập gồm $M$ đoạn audio có độ dài lần lượt là $D_1, \dots, D_M$ (giây) và thời gian xử lý thực tế (wall-clock time, tính từ lúc nạp audio hoặc feature cho đến khi xuất xong transcript) là $T_1, \dots, T_M$:
+
+$$\text{RTF} = \frac{\sum_{i=1}^{M} T_i}{\sum_{i=1}^{M} D_i}, \qquad \text{RTFx} = \frac{1}{\text{RTF}} = \frac{\sum_{i=1}^{M} D_i}{\sum_{i=1}^{M} T_i}$$
+
+- **`RTF < 1.0`** nghĩa là xử lý nhanh hơn thời gian thực. Ví dụ `RTF = 0.02` tương đương **`RTFx = 50x`** (1 giây tính toán xử lý được 50 giây audio, hay 1 giờ chạy GPU xử lý được 50 giờ audio).
+- **Quy tắc đo trung thực (End-to-End vs Model-only):** Báo cáo Offline bắt buộc phải tách rõ (hoặc đo trọn gói) 4 công đoạn: (1) Audio decode & resample, (2) VAD / phân đoạn, (3) Forward encoder + decoder trên GPU/CPU, và (4) Post-processing / ITN. Rất nhiều báo cáo chỉ bấm giờ bước (3) khiến `RTFx` nhìn cao gấp 2-3 lần thực tế sản phẩm.
+
+## Luồng kiến trúc Benchmarking Offline chuẩn mực
+
+```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#F8FAFC', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#CBD5E1', 'lineColor': '#475569', 'fontFamily': 'Inter, system-ui, sans-serif'}}}%%
+flowchart LR
+    A["Kho Audio đầu vào<br/>(Short 5-15s & Long 2-30 phút)"]:::in --> B["Length Bucketing &<br/>VAD Chunking (<= 30s)"]:::prep
+    B --> C["Warm-up 20 batches<br/>(Ổn định CUDA/CPU cache)"]:::prep
+    C --> D["Sweep Batch Size<br/>BS = 1, 4, 8, 16, 32, 64"]:::run
+    D --> E["Ghi nhận đồng thời:<br/>RTFx, p95 clip, Peak VRAM, WER"]:::run
+    E --> F["Vẽ đường biên Pareto<br/>(WER vs RTFx & Chi phí/1000h)"]:::out
+
+    classDef in fill:#EFF6FF,stroke:#2563EB,color:#1E3A8A,stroke-width:1.5px;
+    classDef prep fill:#FFFBEB,stroke:#D97706,color:#92400E,stroke-width:1.5px;
+    classDef run fill:#ECFDF5,stroke:#059669,color:#065F46,stroke-width:1.5px;
+    classDef out fill:#F5F3FF,stroke:#7C3AED,color:#4C1D95,stroke-width:1.5px;
+```
+
+### 3 vấn đề kỹ thuật quyết định hiệu năng Offline ASR
+
+1. **Bão hòa Batch Size & Padding Waste:** Ở `BS = 1`, GPU bị đói dữ liệu (memory-bandwidth bound), nên `RTFx` rất thấp. Khi tăng `BS` lên `8 -> 16 -> 32`, `RTFx` tăng mạnh cho đến điểm bão hòa tính toán (compute-bound knee). Tuy nhiên, nếu trộn lẫn câu dài 2 giây với câu dài 28 giây trong cùng một batch mà không sắp xếp theo độ dài (**length bucketing**), hơn 70% phép tính sẽ bị đốt vào padding rỗng.
+2. **Độ phức tạp $O(T^2)$ trên Long-form Audio:** Các encoder dùng Self-Attention toàn cục có bộ nhớ và thời gian attention tăng theo bình phương độ dài $T$. Một file dài 2 phút không thể đẩy thẳng vào full-attention mà không chia cửa sổ bằng VAD hoặc cơ chế sliding window 30s có vùng chồng lấp (overlap-add).
+3. **Đường biên Pareto (Pareto Frontier):** Trong thực tế không có mô hình "tốt nhất tuyệt đối", mà chỉ có tập các mô hình không bị trội (non-dominated) trên hai trục **WER thấp** và **RTFx cao**. Mọi mô hình nằm phía sau đường biên Pareto (vừa chậm hơn vừa sai nhiều hơn một mô hình khác) đều bị loại ngay ở vòng đánh giá.
+
+## Thực hành CPU: Mô phỏng Batch Scaling, Long-form $O(T^2)$ và Đường biên Pareto
+
+Đoạn mã dưới đây sử dụng trực tiếp các hàm trong `asr_bench.offline_bench` để đo đường cong tăng batch size, so sánh full-attention với VAD-chunked trên audio dài, và lọc tự động các ứng viên trên đường biên Pareto.
+
+```{python}
+from asr_bench.offline_bench import (
+    compute_offline_rtf_metrics,
+    find_pareto_frontier,
+    simulate_long_form_scaling,
+    simulate_offline_batch_scaling,
+)
+
+# 1. Đường cong Batch Scaling trên clip 10 giây
+batch_rows = simulate_offline_batch_scaling(batch_sizes=(1, 4, 8, 16, 32, 64))
+print("=== 1. Offline Batch Throughput Scaling (Clip = 10s) ===")
+print(f"{'BS':>4} | {'Batch Lat (ms)':>14} | {'RTF':>8} | {'RTFx':>8}")
+print("-" * 44)
+for r in batch_rows:
+    print(f"{int(r['batch_size']):4d} | {r['batch_latency_ms']:14.1f} | {r['rtf']:8.4f} | {r['rtfx']:7.1f}x")
+
+# 2. Long-form scaling: Full-attention O(T^2) vs VAD-chunked O(T)
+long_rows = simulate_long_form_scaling(durations_sec=(5.0, 15.0, 30.0, 60.0, 120.0))
+print("\n=== 2. Long-form Scaling: Full-Attention vs VAD-Chunked ===")
+for r in long_rows:
+    print(
+        f"Audio {r['duration_sec']:5.0f}s -> Full-Attn={r['full_attn_ms']:6.1f} ms | "
+        f"Chunked={r['chunked_ms']:6.1f} ms | Speedup={r['speedup_x']:.2f}x"
+    )
+
+# 3. Lọc Đường biên Pareto cho 6 mô hình Offline
+candidates = [
+    {"name": "Whisper-Large-v3 (FP16)", "wer_pct": 6.4, "rtfx": 24.0},
+    {"name": "Whisper-Large-v3-Turbo", "wer_pct": 6.8, "rtfx": 58.0},
+    {"name": "FastConformer-CTC-XL", "wer_pct": 7.6, "rtfx": 145.0},
+    {"name": "Conformer-AED-Legacy", "wer_pct": 8.2, "rtfx": 35.0},
+    {"name": "Zipformer-Offline-M", "wer_pct": 7.9, "rtfx": 110.0},
+    {"name": "Distil-Whisper-Custom", "wer_pct": 7.7, "rtfx": 72.0},
+]
+frontier = find_pareto_frontier(candidates)
+print("\n=== 3. Đường biên Pareto (WER thấp & RTFx cao) ===")
+print("Các mô hình trên đường biên:", frontier)
+```
+
+Kết quả chỉ rõ: `Conformer-AED-Legacy` (`8.2%` WER, `35x`), `Zipformer-Offline-M` (`7.9%`, `110x`) và `Distil-Whisper-Custom` (`7.7%`, `72x`) đều bị lấn át (dominated) bởi bộ ba trên đường biên Pareto là `Whisper-Large-v3`, `Whisper-Large-v3-Turbo` và `FastConformer-CTC-XL`.
+
+### Trực quan hóa: Đường cong bão hòa Batch Size và Đường biên Pareto Offline ASR
+
+```{python}
+#| code-fold: true
+#| fig-cap: "Bên trái: Thông lượng RTFx và độ trễ batch theo Batch Size. Bên phải: Bản đồ Pareto (WER vs RTFx) lọc ra các ứng viên xứng đáng triển khai."
+import matplotlib.pyplot as plt
+import numpy as np
+
+from asr_bench.offline_bench import find_pareto_frontier, simulate_offline_batch_scaling
+from asr_bench.plotting import PALETTE, add_badge, apply_publication_style, style_axes
+
+apply_publication_style()
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.8))
+
+# Panel 1: RTFx and Batch Latency vs Batch Size
+rows = simulate_offline_batch_scaling(batch_sizes=(1, 4, 8, 16, 32, 64))
+bs = [int(r["batch_size"]) for r in rows]
+rtfx = [r["rtfx"] for r in rows]
+lat = [r["batch_latency_ms"] for r in rows]
+
+ax1.plot(bs, rtfx, marker="o", lw=2.3, color=PALETTE["blue"], label="Thông lượng (RTFx)")
+ax1.set_xscale("log", base=2)
+ax1.set_xticks(bs)
+ax1.set_xticklabels([str(b) for b in bs])
+style_axes(ax1, title="Đường cong bão hòa Batch Size (Offline)", xlabel="Batch Size (log2)", ylabel="Thông lượng RTFx (x)")
+ax1.set_ylim(0, max(rtfx) * 1.25)
+
+ax1_r = ax1.twinx()
+ax1_r.plot(bs, lat, marker="s", lw=2.0, ls="--", color=PALETTE["amber"], label="Batch Latency (ms)")
+ax1_r.set_ylabel("Batch Latency (ms)", color=PALETTE["amber"])
+ax1_r.tick_params(axis="y", colors=PALETTE["amber"])
+ax1_r.spines["top"].set_visible(False)
+ax1_r.spines["right"].set_color(PALETTE["amber"])
+ax1_r.set_ylim(0, max(lat) * 1.28)
+
+lines1, labels1 = ax1.get_legend_handles_labels()
+lines2, labels2 = ax1_r.get_legend_handles_labels()
+ax1.legend(lines1 + lines2, labels1 + labels2, frameon=False, loc="upper left", fontsize=8.4)
+add_badge(ax1, "Điểm ngọt: BS 16-32", color=PALETTE["teal"], x=0.98, y=0.08, ha="right", va="bottom")
+
+# Panel 2: Pareto Frontier (WER vs RTFx)
+cands = [
+    {"name": "Whisper-Large-v3", "wer_pct": 6.4, "rtfx": 24.0},
+    {"name": "Whisper-Turbo", "wer_pct": 6.8, "rtfx": 58.0},
+    {"name": "FastConformer-XL", "wer_pct": 7.6, "rtfx": 145.0},
+    {"name": "Conformer-Legacy", "wer_pct": 8.2, "rtfx": 35.0},
+    {"name": "Zipformer-Off-M", "wer_pct": 7.9, "rtfx": 110.0},
+    {"name": "Distil-Whisper", "wer_pct": 7.7, "rtfx": 72.0},
+]
+front_names = set(find_pareto_frontier(cands))
+front_pts = sorted([c for c in cands if c["name"] in front_names], key=lambda x: x["rtfx"])
+
+ax2.plot(
+    [p["rtfx"] for p in front_pts],
+    [p["wer_pct"] for p in front_pts],
+    ls="--",
+    lw=1.8,
+    color=PALETTE["teal"],
+    alpha=0.85,
+    label="Đường biên Pareto",
+)
+
+offsets = {
+    "Whisper-Large-v3": (6, -12),
+    "Whisper-Turbo": (6, -11),
+    "FastConformer-XL": (-88, -14),
+    "Conformer-Legacy": (6, 5),
+    "Zipformer-Off-M": (-76, 7),
+    "Distil-Whisper": (6, 5),
+}
+
+for c in cands:
+    is_f = c["name"] in front_names
+    ax2.scatter(
+        c["rtfx"],
+        c["wer_pct"],
+        s=95 if is_f else 65,
+        color=PALETTE["teal"] if is_f else PALETTE["slate"],
+        edgecolor="white",
+        linewidth=1.2,
+        zorder=4,
+    )
+    dx, dy = offsets[c["name"]]
+    ax2.annotate(
+        c["name"],
+        (c["rtfx"], c["wer_pct"]),
+        xytext=(dx, dy),
+        textcoords="offset points",
+        fontsize=8.2,
+        fontweight="bold" if is_f else "normal",
+        color=PALETTE["navy"] if is_f else PALETTE["muted"],
+    )
+
+style_axes(
+    ax2,
+    title="Bản đồ Pareto Offline ASR (Thấp hơn & Phải hơn = Tốt hơn)",
+    xlabel="Thông lượng RTFx (cao hơn là nhanh hơn)",
+    ylabel="Corpus WER (%)",
+)
+ax2.set_xlim(10, 165)
+ax2.set_ylim(5.8, 8.8)
+ax2.legend(frameon=False, loc="upper right", fontsize=8.5)
+add_badge(ax2, "Loại 3 mô hình bị lấn át", color=PALETTE["slate"], x=0.02, y=0.06, ha="left", va="bottom")
+
+fig.tight_layout(pad=1.8)
+plt.show()
+```
+
+::: {.callout-warning}
+### Cạm bẫy đo RTFx ảo trong báo cáo Offline
+1. **Quên `torch.cuda.synchronize()`:** Các kernel GPU chạy bất đồng bộ (asynchronous). Nếu chỉ đặt `time.perf_counter()` quanh `model.forward()` mà không đồng bộ hóa GPU trước và sau, thời gian đo được chỉ là thời gian đẩy lệnh vào hàng đợi, làm `RTFx` cao ảo gấp 5-10 lần.
+2. **Đo ở `BS=64` trên audio đã cắt đều 10 giây, nhưng production là file dài ngắn hỗn tạp:** Nếu không có length bucketing, thông lượng thực tế trên production có thể tụt một nửa so với con số benchmark trong phòng lab.
+:::
+
+::: {.callout-tip}
+### Cheat Sheet: 5 con số bắt buộc phải có trong báo cáo Offline ASR
+1. **End-to-End `RTFx`** (gồm decode audio + VAD + inference + post-process), ghi rõ phần cứng và `precision` (FP32 / FP16 / BF16 / INT8).
+2. **Batch Size tối ưu** và **Peak VRAM/RAM** tương ứng (để tính số worker chạy song song trên 1 máy chủ).
+3. **Long-form WER & Latency** trên file dài 2-10 phút (để kiểm tra lỗi cắt biên VAD và độ phức tạp $O(T^2)$).
+4. **Silence Hallucination Rate** (số từ chèn thêm trên 10 phút khoảng lặng / nhiễu nền).
+5. **Vị trí trên đường biên Pareto** so với Baseline hiện tại (có đánh đổi hợp lý giữa WER và chi phí/1.000 giờ audio hay không).
+:::
+
+## Bài tập tự kiểm tra
+
+1. Một mô hình Offline chạy trên 1 GPU xử lý được 100 giờ audio trong 1.25 giờ đồng hồ. Hãy tính `RTF` và `RTFx` của hệ thống này.
+2. Tại sao tăng Batch Size từ 32 lên 64 đôi khi lại làm `RTFx` gần như đi ngang nhưng `Batch Latency` và `Peak VRAM` tăng vọt?
+
+<details>
+<summary>Xem gợi ý đáp án</summary>
+
+1. $\text{RTF} = 1.25 / 100 = 0.0125$, tương đương $\text{RTFx} = 100 / 1.25 = 80.0\text{x}$.
+2. Vì tại `BS = 32`, các nhân tính toán (compute units) của GPU đã gần đạt ngưỡng bão hòa (compute-bound). Tăng lên `BS = 64` không tăng thêm khả năng tính song song mà chỉ kéo dài hàng đợi tính toán trong batch (gấp đôi latency), tăng kích thước activation trong VRAM và tăng lãng phí padding giữa các câu có độ dài khác nhau.
+
+</details>
+
+## Tài liệu tham khảo
+
+- Radford, A., et al. (2023). *Robust Speech Recognition via Large-Scale Weak Supervision* (Whisper, long-form chunking & hallucination analysis). ICML 2023.
+- Rekesh, D., et al. (2023). *Fast Conformer with Linearly Scalable Attention for Efficient Speech Recognition*. IEEE ASRU 2023.
+- Hugging Face Open ASR Leaderboard (RTFx measurement methodology): [https://huggingface.co/spaces/hf-audio/open_asr_leaderboard](https://huggingface.co/spaces/hf-audio/open_asr_leaderboard)

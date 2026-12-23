@@ -1,0 +1,21 @@
+---
+title: "Từ điển thuật ngữ (Glossary)"
+subtitle: "Các thuật ngữ cốt lõi về ASR Benchmarking (Offline & Streaming) và kiểm định thống kê"
+---
+
+| Thuật ngữ | Giải thích ngắn gọn |
+| --- | --- |
+| **CER (Character Error Rate)** | Tỷ lệ lỗi ở mức ký tự `(S + D + I) / N_chars`. Bổ sung tốt cho WER với tiếng Việt khi cần phân biệt lỗi sai dấu thanh hay sai 1 chữ cái. |
+| **Cherry-picked Normalization** | Lỗi so sánh không công bằng khi dùng bộ chuẩn hóa text mạnh hơn cho model mới (ví dụ xóa dấu câu/số khác nhau giữa baseline và candidate). |
+| **Endpoint / Finalization Latency** | Khoảng thời gian từ lúc người nói dứt lời đến khi hệ thống streaming chốt câu `final` (chịu ảnh hưởng trực tiếp bởi ngưỡng im lặng endpointing). |
+| **Entity / Keyword Recall** | Tỷ lệ nhận dạng đúng các thực thể quan trọng (tên riêng, mã đơn hàng, số tiền, tên thuốc). Một model có WER giảm nhưng Entity Recall tụt vẫn có thể làm hỏng sản phẩm. |
+| **First-Token Latency (TTFT)** | Thời gian từ lúc người nói bắt đầu phát âm đến khi ký tự/từ đầu tiên xuất hiện trên màn hình streaming (`chunk_ms + lookahead_ms + compute_ms`). |
+| **MAPSSWE** | *Matched-Pairs Sentence-Segment Word Error* (Gillick & Cox, ICASSP 1989): kiểm định thống kê chuẩn trong NIST `sclite` xem mức giảm WER giữa hai hệ thống có ý nghĩa thống kê hay chỉ do may rủi. |
+| **MER (Match Error Rate)** | Tỷ lệ lỗi bị chặn trong đoạn `[0%, 100%]`: `(S + D + I) / (H + S + D + I)` (Morris et al., 2004), khắc phục nhược điểm WER có thể vượt quá `100%` khi hallucination. |
+| **Paired Bootstrap Resampling** | Kỹ thuật lấy mẫu lại có hoàn lại trên các cặp câu `(A, B)` (Bisani & Ney, ICASSP 2004) để ước lượng khoảng tin cậy 95% của chênh lệch WER mà không cần giả định phân phối chuẩn. |
+| **Pareto Frontier** | Tập các mô hình không bị mô hình nào khác vượt trội đồng thời cả hai chiều (WER thấp hơn VÀ tốc độ `RTFx` cao hơn). |
+| **Partial Flicker (UER)** | *Unstable Emission Rate*: tỷ lệ từ đã hiện ra ở bản `partial` trước nhưng bị sửa lại hoặc rút lại ở bản `partial` kế tiếp, gây giật chữ khó đọc trên UI. |
+| **RTF (Real-Time Factor)** | `compute_time / audio_duration`. `RTF < 1.0` nghĩa là xử lý nhanh hơn thời gian thực; streaming an toàn thường yêu cầu `RTF <= 0.25`. |
+| **RTFx (Inverse RTF)** | `audio_duration / compute_time` (`= 1 / RTF`). Thước đo thông lượng offline phổ biến trên Hugging Face Open ASR Leaderboard: `RTFx = 50x` nghĩa là xử lý 50 giây audio trong 1 giây tính toán. |
+| **WER (Word Error Rate)** | `(S + D + I) / (H + S + D)`. Có thể vượt `100%` nếu mô hình sinh lặp (insertion burst / hallucination). |
+| **WIL (Word Information Lost)** | Thước đo xấp xỉ mức thông tin bị mất dựa trên tỷ lệ khớp trên cả reference lẫn hypothesis: `1 - (H/N_ref) * (H/N_hyp)` (Morris et al., 2004). |

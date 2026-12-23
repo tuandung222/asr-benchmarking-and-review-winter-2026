@@ -1,0 +1,50 @@
+---
+title: "ASR Benchmarking & Đọc Báo cáo Giải trình Speech Scientist"
+subtitle: "Hướng dẫn thực chiến đo đạc ASR (50% Offline / Non-streaming, 50% Streaming) và khung phản biện báo cáo kỹ thuật trước khi phê duyệt đưa lên production"
+---
+
+::: {.callout-note}
+## Repo này giải quyết hai câu hỏi thực tế nhất của người làm Speech AI
+1. **Đo ASR sao cho đúng và không tự lừa mình?** Tách bạch hoàn toàn hai chế độ vận hành: **Offline / Non-streaming** (`RTF`, `RTFx`, batch throughput, long-form scaling) và **Streaming** (`First-Token Latency`, `Chunk p95/p99`, `Endpoint Latency`, `Partial Flicker`, concurrency).
+2. **Đọc báo cáo giải trình của Speech Scientist thế nào để không duyệt nhầm model có lỗi ẩn?** Khi nhận báo cáo kiểu *"Model v2 giảm WER từ 8.8% xuống 7.6%, đề xuất lên production"*, bạn sẽ có đúng bộ công cụ toán học (**MAPSSWE**, **Paired Bootstrap 95% CI**) và **8 câu hỏi phản biện trực diện** để kiểm tra xem mức giảm đó là thật hay chỉ là nhiễu mẫu, lệch text normalization, hoặc đánh đổi bằng độ trễ đuôi `p99` vượt SLA.
+:::
+
+## Bản đồ 7 Module thực chiến
+
+```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'lineColor': '#64748B', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
+flowchart TB
+    subgraph S1["Giai đoạn 1 · Thiết kế Benchmark & Thống kê (Module 01-03)"]
+        direction LR
+        M1["01 · Kiến trúc Benchmark<br/>Phân tầng tập test · Tách Quality vs Cost"]:::io --> M2["02 · Thước đo & Chuẩn hóa<br/>WER · CER · MER · WIL · NFC · Entity"]:::core --> M3["03 · Kiểm định Thống kê<br/>MAPSSWE · Paired Bootstrap 95% CI"]:::core
+    end
+    subgraph S2["Giai đoạn 2 · Đo Hiệu năng 50/50 Offline & Streaming (Module 04-05)"]
+        direction LR
+        M4["04 · Offline (Non-streaming)<br/>RTF · RTFx · Batch Scaling · Long-form · Pareto"]:::state --> M5["05 · Streaming ASR<br/>First-Token · Chunk p95 · Endpoint · Flicker · Concurrency"]:::accent
+    end
+    subgraph S3["Giai đoạn 3 · Phản biện Báo cáo & Phê duyệt (Module 06-07)"]
+        direction LR
+        M6["06 · Đọc Báo cáo Speech Scientist<br/>Khung 15 phút · 8 dấu hiệu làm đẹp số · 3 Case Study"]:::state --> M7["07 · Capstone Sign-off Gate<br/>A/B Harness tự động · Fail-closed CI"]:::io
+    end
+    S1 --> S2 --> S3
+
+    classDef io fill:#ECFDF5,stroke:#059669,stroke-width:1.5px,color:#064E3B
+    classDef core fill:#EFF6FF,stroke:#2563EB,stroke-width:1.5px,color:#1E3A8A
+    classDef state fill:#FFFBEB,stroke:#D97706,stroke-width:1.5px,color:#78350F
+    classDef accent fill:#F5F3FF,stroke:#7C3AED,stroke-width:1.5px,color:#4C1D95
+    style S1 fill:#F8FAFC,stroke:#CBD5E1,color:#0F172A
+    style S2 fill:#F8FAFC,stroke:#CBD5E1,color:#0F172A
+    style S3 fill:#F8FAFC,stroke:#CBD5E1,color:#0F172A
+```
+
+## Chuỗi 4 khoá học Speech / ASR đồng bộ (`winter-2026`)
+
+- **1. Dữ liệu:** [Speech Data Engineering Foundations](https://tuandung222.github.io/speech-data-engineering-foundations-winter-2026/)
+- **2. Huấn luyện:** [ASR Training Toolkits](https://tuandung222.github.io/asr-training-toolkits-winter-2026/)
+- **3. Đo đạc & Phản biện:** [ASR Benchmarking & Review](https://tuandung222.github.io/asr-benchmarking-and-review-winter-2026/) *(repo hiện tại)*
+- **4. Triển khai Edge:** [Edge Streaming ASR](https://tuandung222.github.io/edge-streaming-asr-winter-2026/)
+
+> **Lưu ý:** Toàn bộ nội dung được tổng hợp từ tài liệu học thuật và cộng đồng Open-source Academic, phục vụ mục đích học tập và nghiên cứu, không thuộc về bất kỳ tổ chức hay doanh nghiệp nào.
+
+**Tác giả:** `tuandung222` · **Stack:** `uv`, Python 3.12, `numpy`, `pydantic`, `matplotlib`, Quarto, GitHub Actions.

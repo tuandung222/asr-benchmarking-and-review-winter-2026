@@ -1,0 +1,271 @@
+---
+title: "01. Kiến trúc Benchmark ASR: Offline vs Streaming & Thiết kế tập đánh giá"
+subtitle: "Xây dựng hệ quy chiếu đo lường công bằng, chống rò rỉ dữ liệu và phân biệt rõ hai bài toán đo đạc"
+---
+
+## Tại sao một con số WER duy nhất không đủ để quyết định phát hành?
+
+Trong quy trình phát triển mô hình nhận dạng giọng nói (ASR), câu chuyện quen thuộc nhất trước mỗi đợt release là một bảng so sánh chỉ có đúng một hàng: "Mô hình mới giảm WER từ 9.4% xuống 8.2% trên tập test nội bộ". Nếu đội ngũ kỹ thuật hoặc người phê duyệt gật đầu dựa trên duy nhất con số này, hệ thống rất dễ gặp sự cố ngay sau khi đưa lên production:
+
+1. **Sai lệch bài toán (Offline vs Streaming):** Mô hình Offline nhìn được toàn bộ câu nói (full-context attention, có thể chạy hai pha với Language Model ngoài), còn mô hình Streaming bị ràng buộc bởi độ trễ nhân quả (causal attention, chunk 80-320 ms). Đem thước đo tốc độ của Offline (tổng giờ audio xử lý mỗi giây) áp sang Streaming sẽ bỏ sót hoàn toàn hiện tượng khựng chữ và nhấp nháy phụ đề.
+2. **Ảo giác trên khoảng lặng (Silence Hallucination):** Các mô hình Encoder-Decoder (như Whisper hoặc các biến thể Attention-based Encoder-Decoder) đôi khi sinh ra câu lặp vô nghĩa trên đoạn nhiễu nền hoặc khoảng lặng dài. Nếu tập test chỉ gồm các đoạn cắt sẵn sạch sẽ (pre-segmented clips), lỗi này không bao giờ lộ ra.
+3. **Rò rỉ dữ liệu (Test Leakage):** Trong dữ liệu speech thu thập từ tổng đài hoặc video cộng đồng, cùng một người nói (speaker), cùng một phiên hội thoại hoặc bản ghi âm chỉ khác mức nén codec có thể xuất hiện ở cả tập train lẫn tập test. Khi đó WER giảm mạnh chỉ vì mô hình học thuộc chất giọng hoặc ngữ cảnh.
+
+Module này thiết lập khung kiến trúc đánh giá chuẩn để tách biệt rõ hai luồng **Offline (Non-streaming)** và **Streaming**, đồng thời quy định cách phân tầng tập đánh giá (Stratified Test Suite) trước khi chạy bất kỳ phép đo nào.
+
+## Kiến trúc hệ thống Benchmark hai luồng
+
+Một harness benchmark đáng tin cậy phải khóa cứng toàn bộ khâu tiền xử lý âm thanh, giải mã và chuẩn hóa văn bản để điểm khác biệt duy nhất giữa Baseline và Candidate nằm ở chính mô hình (hoặc cấu hình giải mã được khai báo tường minh).
+
+```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#F8FAFC', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#CBD5E1', 'lineColor': '#475569', 'fontFamily': 'Inter, system-ui, sans-serif'}}}%%
+flowchart LR
+    subgraph DATA["1. Tập đánh giá phân tầng (Frozen Test Suite)"]
+        S1["Clean Read / Studio<br/>(Baseline trần)"]:::data
+        S2["Spontaneous / Call Center<br/>(8 kHz - 16 kHz, nhiễu)"]:::data
+        S3["Domain & OOV Entities<br/>(Tên riêng, thuốc, mã số)"]:::data
+        S4["Long-form & Silence<br/>(30s - 10 phút, khoảng lặng)"]:::data
+    end
+
+    subgraph RUN["2. Hai luồng chạy độc lập"]
+        OFF["Offline Harness<br/>Batch / Full-context<br/>Đo: WER, RTF, RTFx, RAM"]:::offline
+        STR["Streaming Harness<br/>Chunk 80-320 ms + VAD<br/>Đo: First-Token, p95/p99, Flicker"]:::stream
+    end
+
+    subgraph AUDIT["3. Kiểm định & Gate"]
+        NORM["Text Normalizer khóa cứng<br/>(Unicode NFC, số, dấu câu)"]:::gate
+        STAT["MAPSSWE & Bootstrap 95% CI<br/>(p < 0.05, CI không qua 0)"]:::gate
+        DEC["Sign-off Report<br/>APPROVE / REVISE / REJECT"]:::gate
+    end
+
+    DATA --> OFF --> NORM
+    DATA --> STR --> NORM
+    NORM --> STAT --> DEC
+
+    classDef data fill:#EFF6FF,stroke:#2563EB,color:#1E3A8A,stroke-width:1.5px;
+    classDef offline fill:#ECFDF5,stroke:#059669,color:#065F46,stroke-width:1.5px;
+    classDef stream fill:#FFFBEB,stroke:#D97706,color:#92400E,stroke-width:1.5px;
+    classDef gate fill:#F5F3FF,stroke:#7C3AED,color:#4C1D95,stroke-width:1.5px;
+```
+
+## So sánh trực diện: Offline (Non-streaming) vs Streaming ASR
+
+Hai bài toán này phục vụ các kịch bản sản phẩm khác nhau, do đó hợp đồng SLA (Service Level Agreement) và chỉ số ưu tiên cũng hoàn toàn khác nhau.
+
+| Tiêu chí kỹ thuật | Offline (Non-streaming) ASR | Streaming (Real-time) ASR |
+|---|---|---|
+| **Kịch bản ứng dụng** | Hậu kỳ cuộc gọi tổng đài, phụ đề video, biên bản cuộc họp sau khi kết thúc | Live caption, trợ lý giọng nói, voicebot tổng đài tương tác trực tiếp |
+| **Ngữ cảnh đầu vào** | Toàn bộ utterance hoặc cửa sổ lớn 30s, có thể dùng 2-pass rescoring | Từng chunk 80-320 ms, giới hạn lookahead (right context) để giữ độ trễ thấp |
+| **Chỉ số tốc độ chính** | `RTFx` (Inverse RTF), tổng giờ audio/giờ GPU, chi phí trên 1.000 giờ audio | `First-Token Latency`, `Chunk Compute p95/p99`, `Endpoint Latency` |
+| **Rủi ro vận hành đặc thù** | OOM hoặc bùng nổ thời gian $O(T^2)$ trên audio dài; lặp chữ ở khoảng lặng | Hàng đợi tích tụ (queue buildup) khi $p99 > \text{chunk\_ms}$; nhấp nháy chữ (Flicker) |
+| **Độ chính xác chấp nhận** | Yêu cầu WER/CER và Entity Recall tốt nhất có thể | Chấp nhận WER cao hơn Offline 0.5-2.0 điểm phần trăm để đổi lấy độ trễ thấp |
+
+## Nguyên tắc thiết kế tập đánh giá phân tầng (Stratified Test Suite)
+
+Một tập test 5.000 câu nhưng 90% đến từ bản thu âm đọc báo trong phòng kín sẽ cho cảm giác an toàn giả tạo. Khi xây dựng hoặc thẩm định tập đánh giá ASR tiếng Việt, cần chia rõ ít nhất 5 lát cắt (slices) và khóa cứng mã băm (SHA-256) của file manifest để mọi phiên bản mô hình đều đo trên cùng một dữ liệu:
+
+1. **In-domain Clean (20-25%):** Giọng đọc rõ, SNR > 20 dB. Dùng để đo trần năng lực mô hình và phát hiện suy giảm cơ bản (regression).
+2. **Spontaneous & Conversational (25-30%):** Nói tự nhiên, ngập ngừng ("à", "ừm"), nói chen, tốc độ nói biến thiên. Đây là nơi mô hình dễ phát sinh lỗi xóa từ (Deletion) và sai biên giới từ.
+3. **Accents & Dialects (15-20%):** Phân bổ cân bằng giọng Bắc, Trung, Nam (đặc biệt các cặp thanh điệu dễ nhầm như hỏi/ngã ở giọng Nam hoặc phụ âm đầu l/n, tr/ch, s/x).
+4. **Noisy / Far-field / Telephony 8 kHz (15-20%):** Nhiễu quán cà phê, tiếng xe cộ, nén G.711/AMR 8 kHz. Rất nhiều mô hình tốt trên 16 kHz sạch nhưng tăng WER gấp đôi khi xuống băng thông điện thoại.
+5. **Stress Test (Long-form, Silence & Domain OOV) (10-15%):** Đoạn im lặng hoàn toàn 10-30 giây (để đo tỷ lệ hallucination), audio dài 2-5 phút (để đo lỗi trôi timestamp và bộ nhớ), và danh sách thực thể quan trọng (tên thuốc, mã đơn hàng, tên riêng).
+
+### Kiểm soát rò rỉ dữ liệu (Anti-Leakage Protocol)
+
+Trước khi công nhận bất kỳ kết quả benchmark nào, kỹ sư cần kiểm tra 3 cấp độ rò rỉ:
+
+- **Speaker-disjoint split:** Tập `speaker_id` giữa train và test phải rời nhau hoàn toàn. Nếu không có nhãn speaker, cần chạy speaker embedding (như ECAPA-TDNN) để phát hiện các cụm giọng trùng lặp giữa train và test.
+- **Audio fingerprint deduplication:** Kiểm tra hash âm thanh và đối chiếu tương đồng phổ (hoặc Chromaprint) để loại bỏ trường hợp cùng một đoạn thu âm được cắt lại với độ dài khác nhau hoặc đổi bitrate.
+- **Text overlap audit:** Kiểm tra tỷ lệ n-gram (ví dụ 8-gram) trùng lặp giữa transcript tập train và tập test. Đối với các bài toán tổng đài có kịch bản cố định ("Em chào anh chị, em gọi từ..."), cần tách riêng lát cắt câu mở đầu mẫu và lát cắt nội dung tự do để không làm đẹp WER giả tạo.
+
+## Thực hành CPU: Phân tích sai lệch giữa điểm tổng (Macro Average) và lát cắt (Slice Breakdown)
+
+Đoạn mã dưới đây mô phỏng một tình huống rất hay gặp khi review báo cáo: mô hình Candidate có WER tổng thấp hơn Baseline 1.2 điểm phần trăm, nhưng khi tách theo 5 lát cắt dữ liệu thì lộ rõ sự suy giảm nặng ở lát cắt nhiễu 8 kHz và khoảng lặng.
+
+```{python}
+from asr_bench.metrics import compute_asr_metrics
+
+slices = {
+    "Clean Read (n=600)": {
+        "weight": 0.45,
+        "base_wer": 6.2,
+        "cand_wer": 4.5,
+        "base_del": 1.1,
+        "cand_del": 0.9,
+        "base_ins": 0.8,
+        "cand_ins": 0.7,
+    },
+    "Spontaneous (n=300)": {
+        "weight": 0.25,
+        "base_wer": 11.4,
+        "cand_wer": 10.6,
+        "base_del": 3.4,
+        "cand_del": 3.1,
+        "base_ins": 1.5,
+        "cand_ins": 1.6,
+    },
+    "Dialects Central/South (n=200)": {
+        "weight": 0.15,
+        "base_wer": 13.8,
+        "cand_wer": 12.9,
+        "base_del": 2.9,
+        "cand_del": 2.8,
+        "base_ins": 1.4,
+        "cand_ins": 1.5,
+    },
+    "Telephony 8kHz Noisy (n=120)": {
+        "weight": 0.10,
+        "base_wer": 16.5,
+        "cand_wer": 20.4,
+        "base_del": 5.2,
+        "cand_del": 8.1,
+        "base_ins": 1.9,
+        "cand_ins": 2.3,
+    },
+    "Silence & Long-form (n=80)": {
+        "weight": 0.05,
+        "base_wer": 8.0,
+        "cand_wer": 15.6,
+        "base_del": 1.2,
+        "cand_del": 1.4,
+        "base_ins": 2.1,
+        "cand_ins": 9.8,
+    },
+}
+
+total_base = sum(v["weight"] * v["base_wer"] for v in slices.values())
+total_cand = sum(v["weight"] * v["cand_wer"] for v in slices.values())
+
+print(f"{'Slice':<32} | {'Weight':>6} | {'Base WER':>8} | {'Cand WER':>8} | {'Delta':>7}")
+print("-" * 74)
+for name, v in slices.items():
+    delta = v["cand_wer"] - v["base_wer"]
+    print(f"{name:<32} | {v['weight']*100:5.0f}% | {v['base_wer']:7.2f}% | {v['cand_wer']:7.2f}% | {delta:+6.2f}")
+print("-" * 74)
+print(f"{'Weighted Corpus WER':<32} | {'100%':>6} | {total_base:7.2f}% | {total_cand:7.2f}% | {total_cand - total_base:+6.2f}")
+```
+
+Nhìn vào bảng trên, con số tổng giảm từ `9.76%` xuống `9.43%` (`-0.33 pp`), nhưng nguyên nhân giảm chủ yếu đến từ nhóm **Clean Read** chiếm tới 45% trọng số. Trong khi đó, nhóm **Telephony 8kHz Noisy** tăng vọt `+3.90 pp` và nhóm **Silence & Long-form** tăng `+7.60 pp` do lỗi chèn từ ảo giác (`Ins` nhảy từ `2.1%` lên `9.8%`).
+
+### Trực quan hóa: Tác động của phân bổ lát cắt lên điểm WER tổng
+
+```{python}
+#| code-fold: true
+#| fig-cap: "So sánh WER theo từng lát cắt và độ nhạy của WER tổng khi tỷ lệ lát cắt thay đổi"
+import matplotlib.pyplot as plt
+import numpy as np
+
+from asr_bench.plotting import PALETTE, add_badge, apply_publication_style, style_axes
+
+apply_publication_style()
+
+labels = ["Clean\nRead", "Spontaneous", "Dialects\n(C/S)", "Telephony\n8kHz", "Silence &\nLong-form"]
+base_vals = [6.2, 11.4, 13.8, 16.5, 8.0]
+cand_vals = [4.5, 10.6, 12.9, 20.4, 15.6]
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.8))
+
+# Panel 1: Grouped bar chart per slice
+x = np.arange(len(labels))
+w = 0.36
+b1 = ax1.bar(x - w / 2, base_vals, w, label="Baseline", color=PALETTE["slate"], alpha=0.88)
+b2 = ax1.bar(x + w / 2, cand_vals, w, label="Candidate", color=PALETTE["blue"], alpha=0.92)
+
+for idx in [3, 4]:
+    b2[idx].set_color(PALETTE["rose"])
+
+for bars in (b1, b2):
+    for bar in bars:
+        h = bar.get_height()
+        ax1.text(
+            bar.get_x() + bar.get_width() / 2,
+            h + 0.45,
+            f"{h:.1f}%",
+            ha="center",
+            va="bottom",
+            fontsize=8.2,
+            color=PALETTE["navy"],
+        )
+
+style_axes(ax1, title="WER theo lát cắt (Đỏ = Suy giảm so với Baseline)", ylabel="WER (%)")
+ax1.set_xticks(x)
+ax1.set_xticklabels(labels, fontsize=8.5)
+ax1.set_ylim(0, 24.5)
+ax1.legend(frameon=False, loc="upper left")
+add_badge(ax1, "2/5 lát cắt tệ đi nặng", color=PALETTE["rose"], x=0.98, y=0.95, ha="right", va="top")
+
+# Panel 2: Weighted WER under different traffic mixes
+mix_names = ["Tập test lệch\n(45% Clean)", "Cân bằng\n(20% mỗi nhóm)", "Production tổng đài\n(50% 8kHz + Spont.)"]
+mixes = [
+    [0.45, 0.25, 0.15, 0.10, 0.05],
+    [0.20, 0.20, 0.20, 0.20, 0.20],
+    [0.10, 0.25, 0.15, 0.35, 0.15],
+]
+mix_base = [sum(w_i * b for w_i, b in zip(m, base_vals, strict=True)) for m in mixes]
+mix_cand = [sum(w_i * c for w_i, c in zip(m, cand_vals, strict=True)) for m in mixes]
+
+xm = np.arange(len(mix_names))
+m1 = ax2.bar(xm - w / 2, mix_base, w, label="Baseline", color=PALETTE["slate"], alpha=0.88)
+m2 = ax2.bar(xm + w / 2, mix_cand, w, label="Candidate", color=PALETTE["teal"], alpha=0.92)
+m2[1].set_color(PALETTE["amber"])
+m2[2].set_color(PALETTE["rose"])
+
+for bars in (m1, m2):
+    for bar in bars:
+        h = bar.get_height()
+        ax2.text(
+            bar.get_x() + bar.get_width() / 2,
+            h + 0.35,
+            f"{h:.2f}%",
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+            color=PALETTE["navy"],
+        )
+
+style_axes(ax2, title="WER tổng đảo chiều theo phân bổ dữ liệu thực tế", ylabel="Weighted WER (%)")
+ax2.set_xticks(xm)
+ax2.set_xticklabels(mix_names, fontsize=8.5)
+ax2.set_ylim(0, 18.5)
+ax2.legend(frameon=False, loc="upper left")
+add_badge(ax2, "Đảo chiều kết luận khi đổi mix", color=PALETTE["amber"], x=0.98, y=0.95, ha="right", va="top")
+
+fig.tight_layout(pad=1.8)
+plt.show()
+```
+
+::: {.callout-warning}
+### Cạm bẫy thường gặp trên production: "Tập test quá sạch và quá ngắn"
+Nhiều đội ngũ đánh giá mô hình ASR trên bộ dữ liệu cắt sẵn từng câu dài 3-7 giây bằng VAD chuẩn từ trước. Cách đo này che giấu hai lỗi nghiêm trọng nhất khi chạy thực tế:
+1. **Lỗi ghép biên VAD (Boundary truncation):** VAD thực tế có thể cắt mất 100-200 ms âm đầu hoặc đuôi câu.
+2. **Ảo giác lặp chữ trên đoạn im lặng:** Trên tập cắt sẵn không có đoạn im lặng dài > 5 giây, nên tỷ lệ chèn từ (`Ins%`) nhìn rất đẹp cho đến ngày khách hàng bật mic nhưng chưa nói gì.
+:::
+
+::: {.callout-tip}
+### Cheat Sheet: 5 câu hỏi kiểm tra kiến trúc Benchmark trước khi chạy
+1. Tập test có được khóa phiên bản (manifest SHA-256) và tách speaker hoàn toàn khỏi tập train không?
+2. Báo cáo có tách rõ chế độ **Offline** hay **Streaming** (kèm kích thước chunk và lookahead) không?
+3. Có báo cáo riêng từng lát cắt (Clean, Spontaneous, Dialects, Noisy 8 kHz, Silence/Long-form) thay vì chỉ một con số trung bình không?
+4. Đường ống tiền xử lý âm thanh (resample 16 kHz, chuẩn hóa biên độ, VAD) giữa Baseline và Candidate có giống hệt nhau không?
+5. Có chạy thử ít nhất 10 phút audio im lặng/nhiễu nền không lời để đếm số từ ảo giác sinh ra không?
+:::
+
+## Bài tập tự kiểm tra
+
+1. Giả sử một báo cáo cho thấy Candidate giảm WER tổng từ 10.0% xuống 9.2%, nhưng nhóm Clean chiếm 60% tập test, còn thực tế production của bạn là tổng đài 8 kHz. Bạn nên yêu cầu bổ sung số liệu nào trước khi quyết định?
+2. Tại sao việc kiểm tra `file_id` trùng lặp giữa train và test là chưa đủ để kết luận không có rò rỉ dữ liệu?
+
+<details>
+<summary>Xem gợi ý đáp án</summary>
+
+1. Cần yêu cầu tách bảng WER theo từng lát cắt (đặc biệt là lát cắt Telephony 8 kHz và Spontaneous), đồng thời tính lại **Traffic-weighted WER** theo đúng tỷ lệ lưu lượng thực tế của tổng đài thay vì tỷ lệ mặc định của tập test.
+2. Vì cùng một người nói (speaker) có thể thu nhiều file khác nhau (`speaker leakage`), hoặc cùng một đoạn ghi âm gốc bị cắt ở vị trí khác nhau / lưu dưới codec khác nhau (`audio duplicate`), khiến `file_id` khác nhau nhưng đặc trưng âm học vẫn bị rò rỉ vào tập train.
+
+</details>
+
+## Tài liệu tham khảo
+
+- NIST Speech Recognition Scoring Toolkit (SCTK / `sclite`): [https://github.com/usnistgov/SCTK](https://github.com/usnistgov/SCTK)
+- Hugging Face Open ASR Leaderboard (phương pháp chuẩn hóa và đánh giá đa tập dữ liệu): [https://huggingface.co/spaces/hf-audio/open_asr_leaderboard](https://huggingface.co/spaces/hf-audio/open_asr_leaderboard)
+- Gandhi, S., von Platen, P., & Rush, A. M. (2022). *ESB: A Benchmark For Multi-Domain End-to-End Speech Recognition*. arXiv:2210.13352.

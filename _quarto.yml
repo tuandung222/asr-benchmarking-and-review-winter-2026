@@ -1,0 +1,63 @@
+project:
+  type: website
+  output-dir: _site
+  render:
+    - index.qmd
+    - syllabus.qmd
+    - "docs/*.qmd"
+    - "reports/*.qmd"
+    - glossary.qmd
+
+website:
+  title: "ASR Benchmarking & Đọc Báo cáo Giải trình Speech Scientist"
+  site-url: "https://tuandung222.github.io/asr-benchmarking-and-review-winter-2026/"
+  repo-url: "https://github.com/tuandung222/asr-benchmarking-and-review-winter-2026"
+  repo-actions: [source, issue]
+  page-navigation: true
+  search: true
+  navbar:
+    left:
+      - text: "Trang chủ"
+        href: index.qmd
+      - text: "Giáo trình"
+        href: syllabus.qmd
+      - text: "Bài giảng"
+        href: docs/01-benchmark-architecture.qmd
+      - text: "Sign-off Gate"
+        href: reports/latest-benchmark-review.qmd
+      - text: "Thuật ngữ"
+        href: glossary.qmd
+  sidebar:
+    style: "docked"
+    contents:
+      - index.qmd
+      - syllabus.qmd
+      - section: "7 Module thực chiến (01-07)"
+        contents:
+          - docs/01-benchmark-architecture.qmd
+          - docs/02-accuracy-metrics-and-normalization.qmd
+          - docs/03-statistical-significance-asr.qmd
+          - docs/04-offline-asr-benchmarking.qmd
+          - docs/05-streaming-asr-benchmarking.qmd
+          - docs/06-reading-speech-scientist-reports.qmd
+          - docs/07-capstone-signoff-harness.qmd
+      - section: "Báo cáo tự động"
+        contents:
+          - reports/latest-benchmark-review.qmd
+      - glossary.qmd
+
+format:
+  html:
+    theme: cosmo
+    css: styles.css
+    toc: true
+    code-copy: true
+    code-fold: false
+    fig-dpi: 180
+    fig-align: center
+    lightbox: true
+    include-after-body: assets/diagram-viewer.html
+
+execute:
+  warning: false
+  echo: true

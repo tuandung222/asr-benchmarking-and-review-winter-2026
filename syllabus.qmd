@@ -1,0 +1,25 @@
+---
+title: "Giáo trình chi tiết (Syllabus)"
+subtitle: "Lộ trình 7 module (~18 giờ đọc + thực hành CPU) về Offline & Streaming ASR Benchmarking và Đọc Báo cáo Giải trình Speech Scientist"
+---
+
+## Cấu trúc 7 Module
+
+| Module | Tên bài giảng | Thời lượng | Trọng tâm kỹ thuật & Dẫn chứng | Thực hành CPU |
+| --- | --- | ---: | --- | --- |
+| **01** | [Kiến trúc một bộ Benchmark ASR chuẩn](docs/01-benchmark-architecture.qmd) | ~2.0 h | Tách Quality vs System, 6 lát cắt tập test (clean, noisy, far-field, domain entities, long-form, silence), ngăn test leakage | Thiết kế ma trận phân tầng test set |
+| **02** | [Thước đo chất lượng & Bẫy chuẩn hóa văn bản](docs/02-accuracy-metrics-and-normalization.qmd) | ~2.5 h | `WER`, `CER`, `MER`, `WIL` (Morris et al., 2004), phân rã `S/D/I`, `Entity Recall`, bẫy Unicode NFD/NFC & TN | Chạy alignment `S/D/I` & so sánh NFC/NFD |
+| **03** | [Kiểm định thống kê cho ASR](docs/03-statistical-significance-asr.qmd) | ~2.5 h | **MAPSSWE** (Gillick & Cox, ICASSP 1989), **Paired Bootstrap Resampling** (Bisani & Ney, ICASSP 2004), cỡ mẫu tối thiểu | Chạy thật MAPSSWE + Bootstrap 2,000 lần |
+| **04** | [Benchmarking Offline (Non-streaming) ASR](docs/04-offline-asr-benchmarking.qmd) | ~3.0 h | `RTF`, `RTFx` (Open ASR Leaderboard), batch throughput scaling, long-form quadratic vs chunked, đường cong Pareto | Mô phỏng batch scaling, long-form & Pareto |
+| **05** | [Benchmarking Streaming ASR](docs/05-streaming-asr-benchmarking.qmd) | ~3.0 h | `First-Token Latency`, `Chunk p50/p95/p99`, `Endpoint Latency`, `Partial Flicker (UER)`, concurrency saturation | Mô phỏng latency profile, flicker & multi-stream |
+| **06** | [Hướng dẫn đọc & phản biện báo cáo của Speech Scientist](docs/06-reading-speech-scientist-reports.qmd) | ~3.0 h | Khung đọc 15 phút, 8 dấu hiệu "làm đẹp số", bộ câu hỏi phản biện trực diện, giải phẫu 3 mẫu báo cáo A/B/C | Chạy `audit_scientist_report()` trên 3 case |
+| **07** | [Capstone: Automated A/B Harness & Sign-off Gate](docs/07-capstone-signoff-harness.qmd) | ~2.0 h | Đóng gói quy trình kiểm định fail-closed, xuất báo cáo phê duyệt tự động trong CI | Chạy `make gate` sinh báo cáo tự động |
+
+## Chạy toàn bộ kiểm thử tại máy
+
+```bash
+uv sync
+make lint
+make test
+make gate
+```

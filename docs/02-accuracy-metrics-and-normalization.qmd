@@ -1,0 +1,220 @@
+---
+title: "02. Bộ chỉ số Độ chính xác & Cạm bẫy Chuẩn hóa Văn bản tiếng Việt"
+subtitle: "Giải phẫu WER, CER, MER, WIL, S/D/I, Entity Recall và ảnh hưởng của Unicode NFC/NFD lên điểm benchmark"
+---
+
+## Tại sao WER có thể vượt quá 100% và dễ bị bóp méo bởi bộ chuẩn hóa?
+
+Word Error Rate (WER) là chỉ số phổ biến nhất trong ASR, được tính từ phép căn chỉnh khoảng cách chỉnh sửa tối thiểu (minimum-edit alignment) giữa chuỗi từ tham chiếu (Reference, $R$) và chuỗi từ dự đoán (Hypothesis, $H$):
+
+$$\text{WER} = \frac{S + D + I}{N} = \frac{S + D + I}{H + S + D}$$
+
+Trong đó:
+- $H$ (Hits): số từ khớp hoàn toàn.
+- $S$ (Substitutions): số từ bị nhận sai thành từ khác.
+- $D$ (Deletions): số từ có trong đáp án nhưng mô hình bỏ sót.
+- $I$ (Insertions): số từ mô hình tự chèn thêm (thường tăng mạnh khi mô hình bị hallucination).
+- $N = H + S + D$: tổng số từ trong câu tham chiếu.
+
+Vì tử số chứa $I$ (không bị chặn trên bởi $N$), **WER không có cận trên 100%**. Nếu một câu tham chiếu có 2 từ ("xin chào") nhưng mô hình bị lặp ảo giác thành 20 từ, WER của câu đó vọt lên tới 900% và kéo lệch toàn bộ điểm trung bình của lát cắt.
+
+### Bổ sung MER, WIL, CER và Entity Recall
+
+Để khắc phục các điểm mù của WER, bài báo kinh điển của Morris, Maier & Green (Interspeech 2004) đề xuất hai chỉ số bị chặn trong khoảng $[0, 1]$ là **MER (Match Error Rate)** và **WIL (Word Information Lost)**:
+
+$$\text{MER} = \frac{S + D + I}{H + S + D + I}, \qquad \text{WIL} = 1 - \frac{H}{N} \cdot \frac{H}{P}$$
+
+với $P = H + S + I$ là tổng số từ trong câu dự đoán.
+
+| Chỉ số | Khoảng giá trị | Điểm mạnh thực tiễn | Khi nào bắt buộc phải xem |
+|---|---|---|---|
+| **WER** | $[0, +\infty)$ | Chuẩn công nghiệp, dễ so sánh với mọi bài báo và leaderboard | Mọi báo cáo ASR tiếng Anh, tiếng Việt |
+| **CER** | $[0, +\infty)$ | Nhạy với lỗi chính tả, lỗi dấu thanh tiếng Việt, không phụ thuộc cách tách từ | Tiếng Việt (âm tiết/dấu), tiếng Trung/Nhật, lỗi tên riêng |
+| **MER** | $[0, 1]$ | Xác suất một vị trí căn chỉnh bị sai; không bị nổ khi $I$ quá lớn | So sánh mô hình dễ lặp chữ (Whisper/AED) với CTC/RNN-T |
+| **WIL** | $[0, 1]$ | Xấp xỉ lượng thông tin bị mất dựa trên tích độ chính xác và độ phủ ($H/N \times H/P$) | Đánh giá chất lượng đọc hiểu nhanh cho người dùng cuối |
+| **Entity Recall** | $[0, 100\%]$ | Đo tỷ lệ nhận đúng các thực thể nghiệp vụ (tên thuốc, mã đơn, số tiền, địa chỉ) | Tổng đài CSKH, y tế, tài chính, lệnh điều khiển |
+
+## Cạm bẫy chuẩn hóa văn bản (Text Normalization) đặc thù tiếng Việt
+
+Trên thực tế, rất nhiều mức "giảm 1.5% đến 3.0% WER" đến từ sự khác biệt ở bộ chuẩn hóa văn bản (text normalizer) chứ không phải từ mô hình tốt hơn. Với tiếng Việt, có 4 nguồn sai số phổ biến nhất:
+
+```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#F8FAFC', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#CBD5E1', 'lineColor': '#475569', 'fontFamily': 'Inter, system-ui, sans-serif'}}}%%
+flowchart TD
+    RAW["Reference & Hypothesis thô"]:::raw --> U1["1. Unicode Normalization<br/>NFC (dựng sẵn) vs NFD (tổ hợp)"]:::step
+    U1 --> U2["2. Quy tắc đặt dấu thanh<br/>Kiểu cũ (hòa, thúy) vs Kiểu mới (hoà, thuý)"]:::step
+    U2 --> U3["3. Chuẩn hóa số & ITN<br/>'250k' vs 'hai trăm năm mươi nghìn'"]:::step
+    U3 --> U4["4. Dấu câu, viết hoa & từ đệm<br/>'vâng,' vs 'vâng' | 'à ừm'"]:::step
+    U4 --> ALIGN["Minimum-Edit Alignment (Levenshtein)<br/>Xuất: WER, CER, MER, WIL, S/D/I"]:::out
+
+    classDef raw fill:#EFF6FF,stroke:#2563EB,color:#1E3A8A,stroke-width:1.5px;
+    classDef step fill:#FFFBEB,stroke:#D97706,color:#92400E,stroke-width:1.5px;
+    classDef out fill:#ECFDF5,stroke:#059669,color:#065F46,stroke-width:1.5px;
+```
+
+1. **Unicode NFC vs NFD (lỗi thầm lặng nguy hiểm nhất):** Chữ `"tiếng"` ở dạng NFC (dựng sẵn) có 5 code point, nhưng ở dạng NFD (tổ hợp, rất hay xuất hiện khi copy từ macOS hoặc một số bộ gõ) có tới 7 code point. Mắt người nhìn hai chuỗi giống hệt nhau 100%, nhưng phép so sánh chuỗi trong Python trả về `False`, đẩy WER của một bản dịch đúng hoàn toàn lên tới **50-80%**!
+2. **Quy tắc bỏ dấu kiểu cũ vs kiểu mới:** `"hòa"` và `"hoà"`, `"thúy"` và `"thuý"`, `"quý"` và `"qúy"`. Nếu tập Ground Truth dùng kiểu cũ còn mô hình xuất kiểu mới mà không đồng bộ trước khi tính điểm, WER sẽ bị cộng phạt oan 0.5-1.5%.
+3. **Inverse Text Normalization (ITN) cho số, ngày tháng, đơn vị tiền tệ:** `"100.000 đồng"` vs `"một trăm nghìn đồng"`, `"15/03"` vs `"mười lăm tháng ba"`. Quy tắc vàng: **đánh giá mô hình ASR lõi ở dạng spoken form (chữ viết thường không dấu câu, số viết bằng chữ)** hoặc chạy cùng một bộ TN/ITN khóa cứng lên cả Reference lẫn Hypothesis.
+4. **Dấu câu và viết hoa:** Nếu mô hình Candidate được hậu xử lý bằng bộ khôi phục dấu câu, còn Baseline thì không, việc so sánh trực tiếp khi giữ nguyên dấu câu sẽ làm lệch kết quả hoàn toàn.
+
+## Thực hành CPU: Chứng minh cú sốc Unicode NFD và phân tích S/D/I + Entity Recall
+
+Đoạn mã dưới đây chạy trực tiếp các hàm trong `asr_bench.metrics` để kiểm chứng hai hiện tượng thực tế: (1) một câu đúng 100% nhưng khác dạng Unicode NFD bị tính thành WER khổng lồ nếu quên `unicodedata.normalize("NFC", ...)`, và (2) mô hình có WER thấp hơn nhưng lại đánh rơi thực thể nghiệp vụ quan trọng.
+
+```{python}
+import unicodedata
+
+from asr_bench.metrics import compute_asr_metrics, compute_entity_recall
+
+refs = [
+    "Khách hàng Nguyễn Minh Tuấn đặt mua hai hộp Paracetamol năm trăm miligam.",
+    "Đơn hàng mã DH8492 sẽ giao về quận Bình Thạnh trước mười bảy giờ.",
+    "Vui lòng chuyển khoản bốn trăm năm mươi nghìn đồng vào tài khoản Vietcombank.",
+    "Bệnh nhân có tiền sử dị ứng Amoxicillin nên cần đổi sang thuốc khác.",
+]
+
+# Kịch bản 1: Bản dự đoán hoàn hảo nhưng bị lưu ở dạng NFD (tổ hợp)
+hyps_nfd_perfect = [unicodedata.normalize("NFD", r) for r in refs]
+m_no_nfc = compute_asr_metrics(refs, hyps_nfd_perfect, normalize_nfc=False)
+m_with_nfc = compute_asr_metrics(refs, hyps_nfd_perfect, normalize_nfc=True)
+
+print("=== 1. Tác động của Unicode NFD khi quên chuẩn hóa NFC ===")
+print(f"Không bật NFC -> WER={m_no_nfc['wer_pct']:5.2f}% | CER={m_no_nfc['cer_pct']:5.2f}%")
+print(f"Có bật NFC    -> WER={m_with_nfc['wer_pct']:5.2f}% | CER={m_with_nfc['cer_pct']:5.2f}%")
+
+# Kịch bản 2: So sánh 2 mô hình có WER gần nhau nhưng Entity Recall chênh lệch mạnh
+hyps_model_a = [
+    "khách hàng nguyễn minh tuấn đặt mua hai hộp paracetamol năm trăm miligam",
+    "đơn hàng mã dh8492 sẽ giao về quận bình thạnh trước mười bảy giờ ạ",
+    "vui lòng chuyển khoản bốn trăm năm mươi nghìn đồng vào tài khoản vietcombank nhé",
+    "bệnh nhân có tiền sử dị ứng amoxicillin nên cần đổi sang thuốc khác ạ",
+]
+hyps_model_b = [
+    "khách hàng nguyễn minh tuấn đặt mua hai hộp ba ra xê ta môn năm trăm miligam",
+    "đơn hàng mã đê hát tám bốn chín hai sẽ giao về quận bình thạnh trước mười bảy giờ",
+    "vui lòng chuyển khoản bốn trăm năm mươi nghìn đồng vào tài khoản việt com băng",
+    "bệnh nhân có tiền sử dị ứng a móc xi li nin nên cần đổi sang thuốc khác",
+]
+
+entities = ["Paracetamol", "DH8492", "Bình Thạnh", "Vietcombank", "Amoxicillin"]
+ma = compute_asr_metrics(refs, hyps_model_a)
+mb = compute_asr_metrics(refs, hyps_model_b)
+ea = compute_entity_recall(refs, hyps_model_a, entities)
+eb = compute_entity_recall(refs, hyps_model_b, entities)
+
+print("\n=== 2. Đối chiếu WER / CER / MER / WIL và Entity Recall ===")
+print(
+    f"Model A (thêm từ đệm 'ạ/nhé'): WER={ma['wer_pct']:5.2f}% | "
+    f"Sub={ma['sub_pct']:4.2f}% Del={ma['del_pct']:4.2f}% Ins={ma['ins_pct']:4.2f}% | "
+    f"Entity Recall={ea['entity_recall_pct']:5.1f}%"
+)
+print(
+    f"Model B (sai thực thể):        WER={mb['wer_pct']:5.2f}% | "
+    f"Sub={mb['sub_pct']:4.2f}% Del={mb['del_pct']:4.2f}% Ins={mb['ins_pct']:4.2f}% | "
+    f"Entity Recall={eb['entity_recall_pct']:5.1f}%"
+)
+```
+
+Kết quả cho thấy rõ: nếu bỏ sót `NFC`, một mô hình đúng 100% bị chấm sai tới hơn 70% WER. Ở kịch bản 2, Model A chỉ chèn thêm vài từ đệm cuối câu (`Ins`) nhưng giữ nguyên `100%` thực thể nghiệp vụ (`Paracetamol`, `DH8492`, `Vietcombank`, `Amoxicillin`), trong khi Model B phiên âm lệch toàn bộ tên thuốc và mã đơn hàng khiến `Entity Recall` rơi xuống `20%`.
+
+### Trực quan hóa: Giải phẫu S/D/I và mức độ méo điểm do chuẩn hóa
+
+```{python}
+#| code-fold: true
+#| fig-cap: "Bên trái: Phân rã lỗi S/D/I của 3 kiểu lỗi ASR điển hình. Bên phải: So sánh WER, MER, WIL khi mô hình bị lặp ảo giác."
+import matplotlib.pyplot as plt
+import numpy as np
+
+from asr_bench.metrics import compute_asr_metrics
+from asr_bench.plotting import PALETTE, add_badge, apply_publication_style, style_axes
+
+apply_publication_style()
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.7))
+
+# Panel 1: Stacked S/D/I breakdown across 3 model failure profiles
+profiles = ["CTC Streaming\n(Thiếu ngữ cảnh)", "AED / Whisper\n(Lặp khoảng lặng)", "RNN-T Tốt\n(Cân bằng)"]
+sub_p = np.array([5.4, 3.1, 4.2])
+del_p = np.array([4.6, 1.4, 2.1])
+ins_p = np.array([0.8, 7.9, 1.1])
+
+xp = np.arange(len(profiles))
+ax1.bar(xp, sub_p, width=0.48, label="Substitution (S)", color=PALETTE["blue"])
+ax1.bar(xp, del_p, width=0.48, bottom=sub_p, label="Deletion (D)", color=PALETTE["amber"])
+ax1.bar(xp, ins_p, width=0.48, bottom=sub_p + del_p, label="Insertion (I)", color=PALETTE["rose"])
+
+totals = sub_p + del_p + ins_p
+for i, tot in enumerate(totals):
+    ax1.text(i, tot + 0.35, f"WER {tot:.1f}%", ha="center", va="bottom", fontsize=8.8, fontweight="bold")
+
+style_axes(ax1, title="Phân rã S/D/I: Cùng WER ~11% nhưng bệnh lý khác hẳn", ylabel="Tỷ lệ lỗi (%)")
+ax1.set_xticks(xp)
+ax1.set_xticklabels(profiles, fontsize=8.6)
+ax1.set_ylim(0, 15.8)
+ax1.legend(frameon=False, loc="upper right")
+
+# Panel 2: WER vs MER vs WIL under increasing insertion hallucination
+ref_sample = ["xin chào quý khách tổng đài hỗ trợ khách hàng"]
+ins_counts = [0, 2, 5, 10, 18, 30]
+wers, mers, wils = [], [], []
+for k in ins_counts:
+    hyp = "xin chào quý khách tổng đài hỗ trợ khách hàng" + (" cảm ơn" * (k // 2)) + (" ạ" * (k % 2))
+    m = compute_asr_metrics(ref_sample, [hyp])
+    wers.append(m["wer_pct"])
+    mers.append(m["mer_pct"])
+    wils.append(m["wil_pct"])
+
+ax2.plot(ins_counts, wers, marker="o", lw=2.2, color=PALETTE["rose"], label="WER (không chặn trên)")
+ax2.plot(ins_counts, mers, marker="s", lw=2.2, color=PALETTE["blue"], label="MER (chặn 100%)")
+ax2.plot(ins_counts, wils, marker="^", lw=2.2, color=PALETTE["teal"], label="WIL (chặn 100%)")
+ax2.axhline(100.0, ls="--", lw=1.1, color=PALETTE["slate"], alpha=0.8)
+
+style_axes(
+    ax2,
+    title="WER bùng nổ >100% khi lặp chữ, còn MER/WIL bị chặn",
+    xlabel="Số từ ảo giác chèn thêm (Insertions) trên câu 9 từ",
+    ylabel="Giá trị chỉ số (%)",
+)
+ax2.set_ylim(0, 360)
+ax2.legend(frameon=False, loc="upper left")
+add_badge(ax2, "1 câu lặp kéo hỏng cả tập", color=PALETTE["rose"], x=0.98, y=0.06, ha="right", va="bottom")
+
+fig.tight_layout(pad=1.8)
+plt.show()
+```
+
+::: {.callout-warning}
+### Cạm bẫy chuẩn hóa không đối xứng (Asymmetric Normalization)
+Một lỗi rất hay gặp khi benchmark mô hình thương mại hoặc Whisper với mô hình nội bộ là chạy `Whisper English/Basic TextNormalizer` lên mô hình này nhưng chỉ `.lower()` đơn giản lên mô hình kia. Kết quả WER có thể lệch giả tạo tới 1.5-2.5 điểm phần trăm. **Bắt buộc** chạy cùng một hàm chuẩn hóa (phiên bản khóa cứng) lên cả Reference, Baseline Hypothesis và Candidate Hypothesis trước khi tính điểm.
+:::
+
+::: {.callout-tip}
+### Cheat Sheet: Đọc nhanh bảng S/D/I khi thẩm định mô hình
+- **Deletion (`D`) tăng cao:** Nghi ngờ VAD cắt sớm, ngưỡng endpoint quá ngắn, hoặc mô hình yếu ở giọng nhỏ / nhiễu 8 kHz.
+- **Insertion (`I`) tăng cao:** Nghi ngờ hallucination trên khoảng lặng, lặp từ của Decoder, hoặc trọng số Language Model (insertion bonus) đặt quá lớn.
+- **Substitution (`S`) cao nhưng CER thấp:** Mô hình nghe đúng âm tiết nhưng sai dấu thanh tiếng Việt hoặc tách/ghép sai biên giới từ.
+- **WER đẹp nhưng Entity Recall thấp:** Mô hình mượt ở từ phổ thông nhưng mù tên riêng/thuật ngữ chuyên ngành (cần kiểm tra Hotword Boosting / Contextual Biasing).
+:::
+
+## Bài tập tự kiểm tra
+
+1. Tại sao với tiếng Việt, báo cáo nên luôn đi kèm **CER** song song với **WER**?
+2. Một câu tham chiếu có 10 từ. Mô hình dự đoán 8 từ, trong đó khớp 7 từ, sai 1 từ (Substitution), bỏ sót 2 từ (Deletion) và không chèn thừa từ nào. Hãy tính `WER`, `MER` và `WIL`.
+
+<details>
+<summary>Xem gợi ý đáp án</summary>
+
+1. Vì tiếng Việt là ngôn ngữ đơn lập theo âm tiết và giàu dấu thanh. Nếu một từ bị sai 1 dấu thanh (`"mã"` thành `"má"`), WER phạt 100% từ đó giống hệt việc nhận sai hoàn toàn thành `"bàn"`, trong khi CER phản ánh chính xác mức độ gần về mặt ký tự/âm vị.
+2. Ta có $H = 7, S = 1, D = 2, I = 0$, nên $N = 10$ và $P = 8$:
+   - $\text{WER} = (1 + 2 + 0) / 10 = 30.0\%$
+   - $\text{MER} = (1 + 2 + 0) / (7 + 1 + 2 + 0) = 30.0\%$
+   - $\text{WIL} = 1 - (7/10) \times (7/8) = 1 - 0.6125 = 38.75\%$
+
+</details>
+
+## Tài liệu tham khảo
+
+- Morris, A. C., Maier, V., & Green, P. (2004). *From WER and RIL to MER and WIL: improved evaluation measures for connected speech recognition*. Proc. Interspeech 2004, pp. 2765-2768.
+- Unicode Standard Annex #15 (UAX #15): *Unicode Normalization Forms* (NFC vs NFD). [https://unicode.org/reports/tr15/](https://unicode.org/reports/tr15/)
+- JiWER (Python library for WER/CER/MER/WIL alignment): [https://github.com/jitsi/jiwer](https://github.com/jitsi/jiwer)

@@ -1,0 +1,216 @@
+---
+title: "03. Kiểm định Thống kê cho ASR: MAPSSWE & Paired Bootstrap CI"
+subtitle: "Phân biệt cải thiện thực sự với nhiễu ngẫu nhiên trên tập test hữu hạn theo chuẩn NIST SCTK và Bisani & Ney"
+---
+
+## Giảm 0.4% WER có ý nghĩa gì nếu tập test chỉ có 400 câu?
+
+Một sai lầm kinh điển trong đánh giá ASR là coi mọi mức giảm WER dương (ví dụ từ 9.4% xuống 9.0%) đều là chiến thắng. Thực tế, mỗi tập test chỉ là một mẫu hữu hạn rút ra từ phân phối giọng nói thực tế. Nếu tập test chỉ có vài trăm câu, việc thay đổi một hạt giống ngẫu nhiên (random seed) hoặc chọn khác đi 15 câu khó cũng có thể làm WER dao động $\pm 0.5$ điểm phần trăm.
+
+Khi hai hệ thống ASR ($A$ = Baseline, $B$ = Candidate) cùng chạy trên **đúng một tập utterance**, sai số của chúng có tương quan mạnh (câu nào ồn thì cả $A$ lẫn $B$ đều dễ sai). Vì vậy, ta **không** dùng kiểm định độc lập (two-sample independent t-test), mà phải dùng **kiểm định ghép cặp (paired test)** trên từng câu. Trong cộng đồng nghiên cứu ASR, có hai phương pháp chuẩn mực được công nhận rộng rãi nhất:
+
+1. **MAPSSWE (Matched-Pairs Sentence-Segment Word Error test)** do Gillick & Cox (ICASSP 1989) đề xuất và được cài đặt làm chuẩn trong bộ công cụ `sc_stats` của NIST SCTK.
+2. **Paired Bootstrap Resampling** do Bisani & Ney (ICASSP 2004) đề xuất cho ASR, trực tiếp ước lượng khoảng tin cậy 95% (95% Confidence Interval) của hiệu $\Delta \text{WER} = \text{WER}_A - \text{WER}_B$ và xác suất $P(B \text{ tốt hơn } A)$.
+
+## Cơ chế toán học và luồng ra quyết định kiểm định
+
+### 1. Kiểm định MAPSSWE (Gillick & Cox, 1989)
+
+Với $K$ câu (hoặc phân đoạn độc lập) trên tập test, gọi $e_{A,i}$ và $e_{B,i}$ lần lượt là tổng số lỗi từ ($S + D + I$) của hệ thống $A$ và $B$ trên câu thứ $i$. Đặt hiệu lỗi ghép cặp:
+
+$$d_i = e_{A,i} - e_{B,i}, \qquad \bar{d} = \frac{1}{K}\sum_{i=1}^{K} d_i, \qquad s_d^2 = \frac{1}{K - 1}\sum_{i=1}^{K}(d_i - \bar{d})^2$$
+
+Theo định lý giới hạn trung tâm (khi $K$ đủ lớn, thường $K \ge 50$), thống kê kiểm định $Z$ tuân theo phân phối chuẩn tắc $\mathcal{N}(0, 1)$ dưới giả thuyết không $H_0: \mathbb{E}[d_i] = 0$:
+
+$$Z = \frac{\bar{d}}{s_d / \sqrt{K}}, \qquad p = 2 \cdot (1 - \Phi(|Z|)) = \operatorname{erfc}\!\left(\frac{|Z|}{\sqrt{2}}\right)$$
+
+Nếu $p < 0.05$ (hoặc khắt khe hơn là $p < 0.01$ khi chạy nhiều phép thử), ta bác bỏ $H_0$ và kết luận sự khác biệt không phải do may rủi ngẫu nhiên.
+
+### 2. Paired Bootstrap Resampling (Bisani & Ney, 2004)
+
+Điểm mạnh của Bootstrap là **không giả định phân phối chuẩn** của hiệu lỗi và tính trực tiếp trên tỷ lệ **WER toàn tập** (vốn là tỷ số của hai tổng $\sum e_i / \sum n_i$):
+
+```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#F8FAFC', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#CBD5E1', 'lineColor': '#475569', 'fontFamily': 'Inter, system-ui, sans-serif'}}}%%
+flowchart LR
+    IN["K câu ghép cặp<br/>(ref_len_i, err_A_i, err_B_i)"]:::in --> LOOP["Lặp B = 2.000 lần<br/>Lấy mẫu có hoàn lại K chỉ số"]:::proc
+    LOOP --> CALC["Tính Delta_WER_b =<br/>WER_A^(b) - WER_B^(b)"]:::proc
+    CALC --> DIST["Phân phối 2.000 giá trị<br/>Delta_WER (điểm %)"]:::dist
+    DIST --> CI["Lấy phân vị 2.5% và 97.5%<br/>-> 95% Confidence Interval"]:::out
+    CI --> CHECK{"CI 95% có chứa 0<br/>không?"}:::dec
+    CHECK -- "Không chứa 0 (ci_low > 0)" --> PASS["Kết luận: Cải thiện có ý nghĩa"]:::pass
+    CHECK -- "Chứa 0 (ci_low <= 0)" --> FAIL["Kết luận: Chưa đủ bằng chứng<br/>(Nhiễu mẫu / Cần thêm test)"]:::fail
+
+    classDef in fill:#EFF6FF,stroke:#2563EB,color:#1E3A8A,stroke-width:1.5px;
+    classDef proc fill:#F8FAFC,stroke:#475569,color:#0F172A,stroke-width:1.5px;
+    classDef dist fill:#F5F3FF,stroke:#7C3AED,color:#4C1D95,stroke-width:1.5px;
+    classDef out fill:#FFFBEB,stroke:#D97706,color:#92400E,stroke-width:1.5px;
+    classDef dec fill:#FEF3C7,stroke:#B45309,color:#78350F,stroke-width:1.5px;
+    classDef pass fill:#ECFDF5,stroke:#059669,color:#065F46,stroke-width:1.5px;
+    classDef fail fill:#FEF2F2,stroke:#DC2626,color:#991B1B,stroke-width:1.5px;
+```
+
+## Kích thước tập test cần bao nhiêu câu để phát hiện cải thiện nhỏ?
+
+Trước khi đánh giá một cải tiến nhỏ (ví dụ giảm 0.3% WER tuyệt đối), cần ước lượng lực kiểm định (statistical power). Công thức thực nghiệm nhanh cho thấy số lượng từ cần thiết tỷ lệ nghịch với bình phương mức cải thiện $\Delta^2$:
+
+- Để phát hiện mức giảm **1.0 pp WER** ở ngưỡng WER ~10% với độ tin cậy 95%: thường cần khoảng **300 - 500 câu** (~4.000 - 6.000 từ).
+- Để phát hiện mức giảm **0.3 pp WER**: cần cỡ mẫu lớn gấp $(1.0 / 0.3)^2 \approx 11$ lần, tức khoảng **3.500 - 5.500 câu**!
+- Nếu tập test chỉ có 200 câu mà báo cáo khoe giảm 0.25% WER, gần như chắc chắn khoảng tin cậy 95% sẽ vắt ngang qua số 0.
+
+## Thực hành CPU: So sánh hai kịch bản báo cáo bằng MAPSSWE & Paired Bootstrap
+
+Đoạn mã dưới đây chạy `mapsswe_test()` và `paired_bootstrap_wer()` trên hai thí nghiệm thực tế:
+- **Thí nghiệm 1 (Tập test nhỏ, 120 câu):** Candidate giảm 0.45 pp WER nhưng độ lệch chuẩn từng câu lớn.
+- **Thí nghiệm 2 (Tập test chuẩn, 600 câu):** Candidate giảm đều đặn 0.85 pp WER trên nhiều câu.
+
+```{python}
+import numpy as np
+
+from asr_bench.significance import mapsswe_test, paired_bootstrap_wer
+
+rng = np.random.default_rng(2026)
+
+# Thí nghiệm 1: Tập test nhỏ 120 câu, nhiễu lớn
+n1 = 120
+lens1 = rng.integers(8, 22, size=n1)
+err_a1 = rng.binomial(lens1, 0.105)
+# Chỉ hơn một ít và dao động mạnh
+err_b1 = np.clip(err_a1 + rng.choice([-2, -1, 0, 1, 2], size=n1, p=[0.08, 0.20, 0.48, 0.18, 0.06]), 0, None)
+
+m1 = mapsswe_test(err_a1, err_b1)
+b1 = paired_bootstrap_wer(lens1, err_a1, err_b1, num_samples=2000, seed=42)
+
+# Thí nghiệm 2: Tập test 600 câu, cải thiện ổn định
+n2 = 600
+lens2 = rng.integers(8, 24, size=n2)
+err_a2 = rng.binomial(lens2, 0.102)
+err_b2 = np.clip(err_a2 - rng.choice([0, 1], size=n2, p=[0.84, 0.16]), 0, None)
+
+m2 = mapsswe_test(err_a2, err_b2)
+b2 = paired_bootstrap_wer(lens2, err_a2, err_b2, num_samples=2000, seed=42)
+
+for label, m, b in [("Thí nghiệm 1 (N=120, nhiễu)", m1, b1), ("Thí nghiệm 2 (N=600, ổn định)", m2, b2)]:
+    print(f"=== {label} ===")
+    print(
+        f"  WER: {b['wer_a_pct']:.2f}% -> {b['wer_b_pct']:.2f}% "
+        f"(Gain: {b['wer_gain_pp']:+.2f} pp)"
+    )
+    print(
+        f"  MAPSSWE: Z={m['z_stat']:.2f}, p={m['p_value']:.5f} "
+        f"(p<0.05: {m['significant_005']})"
+    )
+    print(
+        f"  Bootstrap 95% CI: [{b['ci95_low_pp']:+.2f}, {b['ci95_high_pp']:+.2f}] pp | "
+        f"P(B tốt hơn A)={b['prob_b_better']*100:.1f}% | CI loại trừ 0: {b['ci_excludes_zero']}\n"
+    )
+```
+
+### Trực quan hóa: Phân phối Bootstrap $\Delta\text{WER}$ và đường cong Statistical Power
+
+```{python}
+#| code-fold: true
+#| fig-cap: "Bên trái: Phân phối Bootstrap Delta WER giữa tập nhỏ (nhiễu) và tập chuẩn. Bên phải: Tỷ lệ phát hiện đúng (Power) theo kích thước tập test."
+import matplotlib.pyplot as plt
+import numpy as np
+
+from asr_bench.plotting import PALETTE, add_badge, apply_publication_style, style_axes
+from asr_bench.significance import mapsswe_test
+
+apply_publication_style()
+
+rng = np.random.default_rng(7)
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.7))
+
+# Panel 1: Bootstrap distributions for Experiment 1 vs Experiment 2
+def _boot_gains(lens, ea, eb, n_boot=2500, seed=7):
+    r = np.random.default_rng(seed)
+    idx = r.integers(0, len(lens), size=(n_boot, len(lens)))
+    tot = np.maximum(np.sum(lens[idx], axis=1), 1.0)
+    return 100.0 * (np.sum(ea[idx], axis=1) - np.sum(eb[idx], axis=1)) / tot
+
+g1 = _boot_gains(lens1, err_a1, err_b1, seed=11)
+g2 = _boot_gains(lens2, err_a2, err_b2, seed=12)
+
+ax1.hist(g1, bins=32, density=True, alpha=0.50, color=PALETTE["amber"], label="N=120 (CI vắt qua 0)")
+ax1.hist(g2, bins=32, density=True, alpha=0.65, color=PALETTE["teal"], label="N=600 (CI > 0 rõ rệt)")
+ax1.axvline(0.0, ls="--", lw=1.6, color=PALETTE["rose"], label="Ngưỡng 0 (Không cải thiện)")
+
+style_axes(
+    ax1,
+    title="Phân phối Bootstrap Delta WER (A - B)",
+    xlabel="Mức giảm WER (điểm phần trăm, >0 là tốt hơn)",
+    ylabel="Mật độ xác suất",
+)
+ax1.set_ylim(0, 5.4)
+ax1.legend(frameon=False, loc="upper left", fontsize=8.3)
+add_badge(ax1, "N=120 không đạt ý nghĩa", color=PALETTE["amber"], x=0.02, y=0.68, ha="left", va="top")
+
+# Panel 2: Statistical Power vs Test Set Size for 3 effect sizes (realistic correlated paired noise)
+sizes = [100, 250, 500, 1000, 2000]
+effect_probs = [(0.004, "Giảm ~0.4 pp", PALETTE["rose"]), (0.008, "Giảm ~0.8 pp", PALETTE["blue"]), (0.015, "Giảm ~1.5 pp", PALETTE["teal"])]
+
+for eff, lbl, color in effect_probs:
+    powers = []
+    for k in sizes:
+        hits = 0
+        trials = 160
+        for _ in range(trials):
+            l_k = rng.integers(10, 20, size=k)
+            shared = rng.binomial(l_k, 0.06)
+            ea_k = shared + rng.binomial(l_k, 0.045)
+            eb_k = shared + rng.binomial(l_k, max(0.045 - eff, 0.005))
+            if mapsswe_test(ea_k, eb_k)["significant_005"]:
+                hits += 1
+        powers.append(100.0 * hits / trials)
+    ax2.plot(sizes, powers, marker="o", lw=2.2, color=color, label=lbl)
+
+ax2.axhline(80.0, ls="--", lw=1.2, color=PALETTE["slate"], alpha=0.85)
+ax2.text(1350, 82.0, "Ngưỡng Power 80%", fontsize=8.2, color=PALETTE["slate"])
+
+style_axes(
+    ax2,
+    title="Lực kiểm định (Power) theo số câu trong tập test",
+    xlabel="Số câu trong tập test (N utterances)",
+    ylabel="Xác suất phát hiện đúng p < 0.05 (%)",
+)
+ax2.set_ylim(0, 106)
+ax2.legend(frameon=False, loc="lower right", fontsize=8.5)
+
+fig.tight_layout(pad=1.8)
+plt.show()
+```
+
+::: {.callout-warning}
+### Cạm bẫy Multiple Comparisons (Hiệu ứng "Chọn hạt giống đẹp nhất")
+Nếu một nhóm thử nghiệm 15 cấu hình giải mã (beam size, LM weight, length penalty) trên cùng một tập test và chỉ báo cáo cấu hình có $p = 0.04$ tốt nhất, xác suất xảy ra dương tính giả (Type I error) không còn là 5% nữa mà tăng lên tới $1 - (1 - 0.05)^{15} = 53.7\%$.
+**Cách phòng chống:** Tuning siêu tham số bắt buộc chạy trên tập **Dev/Validation**. Tập **Test** chỉ dùng đúng một lần cho mô hình ứng viên cuối cùng (hoặc áp dụng hiệu chỉnh Bonferroni $\alpha' = \alpha / m$ khi so sánh đồng thời $m$ ứng viên).
+:::
+
+::: {.callout-tip}
+### Cheat Sheet: Đọc nhanh kết quả kiểm định trong báo cáo
+- **`p_value < 0.01` và 95% CI không chứa 0:** Bằng chứng mạnh, có thể tin cậy cải thiện về độ chính xác.
+- **`0.01 <= p_value < 0.05`:** Có ý nghĩa thống kê ở mức cơ bản, nhưng cần kiểm tra thêm liệu cải thiện có đồng đều trên các lát cắt hay chỉ do vài câu dài bất thường kéo lại.
+- **`p_value >= 0.05` hoặc 95% CI chứa 0:** Không đủ bằng chứng để kết luận mô hình mới chính xác hơn; chỉ nên phê duyệt nếu mô hình mới thắng rõ ở tốc độ (`RTFx`), độ trễ (`p95`) hoặc chi phí tài nguyên.
+- **Không ghi `N` (số câu) và không có `p-value` / `CI`:** Báo cáo chưa đủ điều kiện nghiệm thu kỹ thuật.
+:::
+
+## Bài tập tự kiểm tra
+
+1. Tại sao ta dùng Paired Bootstrap (lấy mẫu cùng một chỉ số câu cho cả A và B) thay vì chạy Bootstrap độc lập cho A rồi chạy Bootstrap độc lập cho B?
+2. Nếu một báo cáo ghi: "Candidate giảm WER từ 8.50% xuống 8.20%, 95% CI = `[-0.12, +0.72]` pp", bạn sẽ kết luận thế nào?
+
+<details>
+<summary>Xem gợi ý đáp án</summary>
+
+1. Vì độ khó giữa các câu âm thanh chênh lệch rất lớn (câu sạch WER 2%, câu ồn WER 35%). Bootstrap độc lập sẽ gộp toàn bộ phương sai giữa các câu vào sai số chuẩn, làm khoảng tin cậy phình to bất hợp lý. Paired Bootstrap triệt tiêu phương sai nền của từng câu, chỉ giữ lại phương sai của **hiệu** giữa A và B.
+2. Khoảng tin cậy 95% chứa giá trị `0` (từ `-0.12` đến `+0.72` pp), nghĩa là vẫn có khả năng đáng kể Candidate không tốt hơn (thậm chí tệ hơn nhẹ) Baseline trên phân phối thực. Kết luận: **chưa có ý nghĩa thống kê**, không được dùng con số giảm 0.30 pp làm cơ sở chính để phát hành.
+
+</details>
+
+## Tài liệu tham khảo
+
+- Gillick, L., & Cox, S. J. (1989). *Some statistical issues in the comparison of speech recognition algorithms*. Proc. IEEE ICASSP 1989, Vol. 1, pp. 532-535.
+- Bisani, M., & Ney, H. (2004). *Bootstrap estimates for confidence intervals in ASR performance evaluation*. Proc. IEEE ICASSP 2004, Vol. 1, pp. I-409.
+- NIST SCTK `sc_stats` Statistical Significance Tests Documentation: [https://github.com/usnistgov/SCTK](https://github.com/usnistgov/SCTK)
