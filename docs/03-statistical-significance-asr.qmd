@@ -58,6 +58,7 @@ Trước khi đánh giá một cải tiến nhỏ (ví dụ giảm 0.4 điểm p
 $$K \propto \left(\frac{\sigma_d}{\Delta}\right)^2$$
 
 Vì tỷ lệ theo $1/\Delta^2$, muốn phát hiện mức cải thiện nhỏ hơn 2 lần thì cần cỡ tập test lớn gấp **4 lần**; muốn phát hiện mức cải thiện nhỏ hơn 3 lần thì cần cỡ tập test lớn gấp **9 lần**. Trong thực nghiệm mô phỏng Monte Carlo ở biểu đồ bên dưới (với câu dài 10-20 từ, WER nền ~10.5% và tương quan lỗi ghép cặp giữa hai hệ thống):
+
 - Mức giảm **~1.5 pp** đạt Power > 80% chỉ từ khoảng **200-250 câu**.
 - Mức giảm **~0.8 pp** cần khoảng **750-1.000 câu** để đạt Power > 80%.
 - Mức giảm **~0.4 pp** ngay cả ở **2.000 câu** vẫn chưa đạt ngưỡng Power 80%.
@@ -67,6 +68,7 @@ Nếu một báo cáo chỉ chạy trên 100-200 câu mà tuyên bố thắng �
 ## Thực hành CPU: So sánh hai kịch bản báo cáo bằng MAPSSWE & Paired Bootstrap
 
 Đoạn mã dưới đây chạy `mapsswe_test()` và `paired_bootstrap_wer()` trên hai thí nghiệm thực tế:
+
 - **Thí nghiệm 1 (Tập test nhỏ, 120 câu):** Candidate giảm 0.45 pp WER nhưng độ lệch chuẩn từng câu lớn.
 - **Thí nghiệm 2 (Tập test chuẩn, 600 câu):** Candidate giảm đều đặn 0.85 pp WER trên nhiều câu.
 

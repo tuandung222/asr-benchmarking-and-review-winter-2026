@@ -94,6 +94,28 @@ def test_hygiene_no_emdash_no_slop_no_leaks() -> None:
             assert m.lstrip().startswith("%%| echo: false"), (
                 f"Mermaid missing '%%| echo: false' in {path.name}"
             )
+        if path.suffix in {".qmd", ".md"}:
+            list_re = re.compile(r"^(?:[-*+]|\d+\.)\s+")
+            in_code = False
+            lines = text.splitlines()
+            for idx, line in enumerate(lines):
+                if line.strip().startswith("```"):
+                    in_code = not in_code
+                    continue
+                if in_code or idx == 0:
+                    continue
+                if list_re.match(line):
+                    prev = lines[idx - 1]
+                    if (
+                        prev.strip() != ""
+                        and not list_re.match(prev.lstrip())
+                        and not prev.startswith("   ")
+                        and not prev.lstrip().startswith(("#", ">", ":::", "<", "|", "---"))
+                        and not prev.strip().startswith("```")
+                    ):
+                        raise AssertionError(
+                            f"Missing blank line before list at {path.name}:{idx + 1}"
+                        )
 
 
 def _lecture_qmds() -> list[Path]:

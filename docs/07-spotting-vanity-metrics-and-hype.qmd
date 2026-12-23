@@ -47,6 +47,7 @@ Công thức giảm lỗi tương đối (Relative Word Error Rate Reduction - *
 $$\text{WERR} = \frac{\text{WER}_{\text{base}} - \text{WER}_{\text{cand}}}{\text{WER}_{\text{base}}} \times 100\%$$
 
 Thủ thuật nằm ở mẫu số $\text{WER}_{\text{base}}$:
+
 - Trên tập đọc phòng thu sạch có $\text{WER}_{\text{base}} = 2.0\%$, giảm xuống $1.5\%$ chỉ là **0.5 điểm phần trăm tuyệt đối** (tức là trong 200 từ mới đúng thêm đúng 1 từ), nhưng khi viết theo Relative WERR lại biến thành tiêu đề **"Giảm tới 25% tỷ lệ lỗi!"**.
 - Trong khi đó, trên lát cắt tổng đài 8 kHz có $\text{WER}_{\text{base}} = 20.0\%$, giảm 0.5 điểm phần trăm xuống $19.5\%$ chỉ là **2.5% Relative WERR**.
 
@@ -69,6 +70,7 @@ Như đã phân tích ở Module 04, đo `RTFx` chỉ tính phần nhân ma tr�
 ### 5. Phông bạt độ trễ Streaming bằng giá trị trung bình (`Mean`) và giấu độ trễ thuật toán
 
 Một slide chào hàng Streaming ASR ghi: **"Độ trễ xử lý chỉ 35 ms"** thường giấu đi 2 thành phần lớn nhất mà người dùng thực sự phải chờ (Shangguan et al., 2021):
+
 1. **Độ trễ thuật toán (`chunk_ms + lookahead_ms`):** Nếu `chunk = 320 ms` và `lookahead = 160 ms`, riêng thời gian gom đủ âm thanh đã là `480 ms`.
 2. **Độ trễ đuôi (`p95`, `p99`) dưới tải đa luồng:** Giá trị trung bình 35 ms ở 1 luồng không nói lên điều gì khi có 16 phiên chạy song song làm `p99` vượt quá `chunk_ms`.
 
@@ -79,12 +81,14 @@ Khi chạy thử 20 checkpoint hoặc 15 bộ siêu tham số giải mã (beam s
 ### 7. Phông bạt "Entity Recall ~100%" bằng Hotword Boosting danh sách nhỏ
 
 Khi thử nghiệm khả năng nhận tên riêng / tên thuốc, nếu chỉ nạp đúng 20 từ khóa của tập test vào danh sách Contextual Biasing / Hotword Boosting rồi báo cáo "Nhận đúng 98% thực thể", kết quả này rất dễ gây hiểu nhầm. Cần hỏi ngược lại 2 câu:
+
 - Khi danh sách hotword tăng lên 500-2.000 từ như ngoài thực tế, tỷ lệ nhận đúng còn bao nhiêu?
 - Khi bật hotword boosting, **WER trên các câu không chứa hotword** có bị tăng lên do nhận nhầm (false-trigger Substitution) hay không?
 
 ## Thực hành CPU: Chứng minh định lượng 2 chiêu phông bạt & Chạy bộ phát hiện tự động
 
 Đoạn mã dưới đây chạy trực tiếp các hàm trong `asr_bench.vanity_detector` để kiểm chứng bằng số liệu chính xác:
+
 1. Cùng mức giảm tuyệt đối `0.5 pp`, Relative WERR bị thổi phồng gấp **10 lần** khi đổi từ tập khó (20.0%) sang tập sạch (2.0%).
 2. Cắt bỏ âm thầm 5% câu xấu nhất (outlier trimming) tạo ra mức giảm WER giả tạo mà không cần huấn luyện lại mô hình.
 3. Chạy `audit_vanity_claims()` để gắn cờ rủi ro và xuất câu hỏi đối chất tự động.

@@ -238,6 +238,7 @@ plt.show()
 ::: {.callout-warning}
 ### Cạm bẫy thường gặp trên production: "Tập test quá sạch và quá ngắn"
 Nhiều đội ngũ đánh giá mô hình ASR trên bộ dữ liệu cắt sẵn từng câu dài 3-7 giây bằng VAD chuẩn từ trước. Cách đo này che giấu hai lỗi nghiêm trọng nhất khi chạy thực tế:
+
 1. **Lỗi ghép biên VAD (Boundary truncation):** VAD thực tế có thể cắt mất 100-200 ms âm đầu hoặc đuôi câu.
 2. **Ảo giác lặp chữ trên đoạn im lặng:** Trên tập cắt sẵn không có đoạn im lặng dài > 5 giây, nên tỷ lệ chèn từ (`Ins%`) không phản ánh được rủi ro khi người dùng bật mic nhưng chưa nói.
 :::

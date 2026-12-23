@@ -185,6 +185,7 @@ Nhiều lập trình viên benchmark streaming bằng cách cắt file WAV thàn
 ::: {.callout-tip}
 ### Cheat Sheet: Ngưỡng SLA tham khảo gợi ý cho Streaming ASR
 *(Các ngưỡng dưới đây là cấu hình tham khảo kỹ thuật phổ biến; đội ngũ cần hiệu chỉnh theo yêu cầu sản phẩm cụ thể.)*
+
 - **First-Token Latency (p95):** mục tiêu `<= 300 ms` cho voicebot hội thoại tự nhiên; `<= 500 ms` cho live caption.
 - **Chunk Compute `p95`:** giữ `< 0.75 * chunk_ms` ở mức tải cực đại (chừa biên an toàn 25% cho OS jitter).
 - **Endpoint Latency:** thường đặt `500 - 800 ms` tùy nhịp nói (nên kết hợp Semantic Endpointing để tránh cắt giữa câu).

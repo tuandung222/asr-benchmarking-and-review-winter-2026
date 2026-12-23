@@ -8,6 +8,7 @@ subtitle: "Đo lường thông lượng thực, chi phí vận hành trên 1.000
 Khác với Streaming (ưu tiên độ trễ từng mili-giây cho người đang nói), hệ thống **Offline ASR** xử lý các tệp ghi âm đã hoàn tất: cuộc gọi tổng đài sau khi cúp máy, video dài 30 phút, bản ghi âm cuộc họp hoặc kho dữ liệu hàng trăm nghìn giờ để gắn nhãn tự động (pseudo-labeling).
 
 Trong bài toán Offline, hai câu hỏi lớn nhất của kỹ sư vận hành và quản lý sản phẩm là:
+
 1. **Một GPU server (hoặc CPU node) xử lý được bao nhiêu giờ audio trong 1 giờ chạy máy?** (Quyết định trực tiếp chi phí cloud trên mỗi 1.000 giờ audio).
 2. **Khi đưa file dài 5-30 phút hoặc tăng batch size để ép tốc độ, chất lượng WER và bộ nhớ VRAM có bị suy giảm hay vượt ngưỡng không?**
 

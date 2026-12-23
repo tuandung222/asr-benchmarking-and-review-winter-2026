@@ -10,6 +10,7 @@ Word Error Rate (WER) là chỉ số phổ biến nhất trong ASR, được tí
 $$\text{WER} = \frac{S + D + I}{N} = \frac{S + D + I}{H + S + D}$$
 
 Trong đó:
+
 - $H$ (Hits): số từ khớp hoàn toàn.
 - $S$ (Substitutions): số từ bị nhận sai thành từ khác.
 - $D$ (Deletions): số từ có trong đáp án nhưng mô hình bỏ sót.
