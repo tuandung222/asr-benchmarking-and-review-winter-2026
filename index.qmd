@@ -9,7 +9,7 @@ subtitle: "Hướng dẫn thực chiến đo đạc ASR (50% Offline / Non-strea
 2. **Đọc báo cáo giải trình của Speech Scientist thế nào để không duyệt nhầm model có lỗi ẩn?** Khi nhận báo cáo kiểu *"Model v2 giảm WER từ 8.8% xuống 7.6%, đề xuất lên production"*, bạn sẽ có đúng bộ công cụ toán học (**MAPSSWE**, **Paired Bootstrap 95% CI**) và **8 câu hỏi phản biện trực diện** để kiểm tra xem mức giảm đó là thật hay chỉ là nhiễu mẫu, lệch text normalization, hoặc đánh đổi bằng độ trễ đuôi `p99` vượt SLA.
 :::
 
-## Bản đồ 7 Module thực chiến
+## Bản đồ 8 Module thực chiến
 
 ```{mermaid}
 %%| echo: false
@@ -23,9 +23,9 @@ flowchart TB
         direction LR
         M4["04 · Offline (Non-streaming)<br/>RTF · RTFx · Batch Scaling · Long-form · Pareto"]:::state --> M5["05 · Streaming ASR<br/>First-Token · Chunk p95 · Endpoint · Flicker · Concurrency"]:::accent
     end
-    subgraph S3["Giai đoạn 3 · Phản biện Báo cáo & Phê duyệt (Module 06-07)"]
+    subgraph S3["Giai đoạn 3 · Phản biện, Bóc Phông bạt & Phê duyệt (Module 06-08)"]
         direction LR
-        M6["06 · Đọc Báo cáo Speech Scientist<br/>Khung 15 phút · 8 dấu hiệu làm đẹp số · 3 Case Study"]:::state --> M7["07 · Capstone Sign-off Gate<br/>A/B Harness tự động · Fail-closed CI"]:::io
+        M6["06 · Đọc Báo cáo Speech Scientist<br/>Khung 15 phút · 8 dấu hiệu · 3 Case Study"]:::state --> M7["07 · Nhận diện Con số Phông bạt<br/>Relative WERR · Lọc Outlier · Oracle VAD · p-hacking"]:::accent --> M8["08 · Capstone Sign-off Gate<br/>A/B Harness tự động · Fail-closed CI"]:::io
     end
     S1 --> S2 --> S3
 

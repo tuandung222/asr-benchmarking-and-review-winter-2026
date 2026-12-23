@@ -1,11 +1,11 @@
 ---
-title: "07. Capstone: Automated A/B Benchmark Harness & Production Sign-off Gate"
-subtitle: "Tổng hợp toàn bộ hệ thống đo lường Offline, Streaming, kiểm định thống kê và cổng phê duyệt tự động Fail-Closed"
+title: "08. Capstone: Automated A/B Benchmark Harness & Production Sign-off Gate"
+subtitle: "Tổng hợp toàn bộ hệ thống đo lường Offline, Streaming, kiểm định thống kê, chống phông bạt và cổng phê duyệt tự động Fail-Closed"
 ---
 
 ## Đưa toàn bộ quy trình kiểm toán vào một cổng tự động (Fail-Closed Gate)
 
-Ở 6 module trước, chúng ta đã tách rời từng mảnh ghép: phân tầng tập test, chuẩn hóa Unicode NFC và tính WER/CER/MER/WIL, kiểm định MAPSSWE & Paired Bootstrap, đo thông lượng Offline (`RTFx`, Pareto), đo độ trễ Streaming (`First-Token`, `p95/p99`, `Flicker`) và kiểm toán báo cáo giải trình.
+Ở 7 module trước, chúng ta đã tách rời từng mảnh ghép: phân tầng tập test, chuẩn hóa Unicode NFC và tính WER/CER/MER/WIL, kiểm định MAPSSWE & Paired Bootstrap, đo thông lượng Offline (`RTFx`, Pareto), đo độ trễ Streaming (`First-Token`, `p95/p99`, `Flicker`), kiểm toán báo cáo giải trình và bóc tách con số phông bạt.
 
 Nếu toàn bộ các bước trên vẫn chạy bằng tay trên notebook rời rạc, các đợt release gấp rất dễ bỏ sót bước kiểm tra khoảng lặng hoặc quên chạy bootstrap CI. Cách làm tin cậy là đóng gói toàn bộ thành một **Automated Sign-off Gate** chạy ngay trong CI/CD hoặc trước khi mở luồng Canary:
 
@@ -28,7 +28,7 @@ flowchart LR
     G3 --> AGG
     G4 --> AGG
 
-    AGG -- "Có (6/6 PASS)" --> PASS["Xuất báo cáo + Exit 0<br/>Mở Canary 5% traffic"]:::ok
+    AGG -- "Có (PASS)" --> PASS["Xuất báo cáo + Exit 0<br/>Mở Canary 5% traffic"]:::ok
     AGG -- "Không (>= 1 FAIL)" --> FAIL["Xuất báo cáo + Exit 1<br/>Chặn phát hành"]:::fail
 
     classDef in fill:#EFF6FF,stroke:#2563EB,color:#1E3A8A,stroke-width:1.5px;
@@ -46,7 +46,7 @@ Bạn có thể chạy lệnh sau từ thư mục gốc của repo bất cứ l�
 uv run python -m asr_bench.report_review --report-md reports/latest-benchmark-review.qmd
 ```
 
-Đoạn mã dưới đây thực thi trực tiếp hàm `run_benchmark_signoff_gate()` trên CPU (ghi vào thư mục tạm) và in ra toàn bộ 6 điều kiện kiểm định cùng quyết định cuối cùng của cổng.
+Đoạn mã dưới đây thực thi trực tiếp hàm `run_benchmark_signoff_gate()` trên CPU (ghi vào thư mục tạm) và in ra toàn bộ điều kiện kiểm định cùng quyết định cuối cùng của cổng.
 
 ```{python}
 from pathlib import Path
@@ -201,25 +201,25 @@ Trước khi mở traffic thật (từ Shadow -> Canary 5% -> 25% -> 100%), cả
 |---|---|---|
 | 1 | **Định danh tập test & Chống rò rỉ** | Khóa SHA-256 manifest; xác nhận speaker-disjoint và audio-deduplicated với tập train mới |
 | 2 | **Chuẩn hóa văn bản đồng nhất** | Cùng 1 phiên bản normalizer cho Ref, Baseline và Candidate; đã ép chuẩn Unicode **NFC** |
-| 3 | **Độ chính xác đa lát cắt** | Báo cáo đủ WER, CER, MER, WIL và S/D/I trên Clean, Spontaneous, Dialects, 8kHz Noisy |
-| 4 | **Kiểm định thống kê ghép cặp** | MAPSSWE `p < 0.05` và Paired Bootstrap 95% CI của $\Delta\text{WER}$ không chứa 0 |
+| 3 | **Độ chính xác đa lát cắt & Không lọc outlier** | Báo cáo đủ WER, CER, MER, WIL và S/D/I trên toàn bộ N câu gốc (Clean, Spontaneous, Dialects, 8kHz Noisy) |
+| 4 | **Kiểm định thống kê ghép cặp** | MAPSSWE `p < 0.05` và Paired Bootstrap 95% CI của $\Delta\text{WER}$ không chứa 0; ghi rõ cả Absolute (pp) lẫn Relative WERR |
 | 5 | **Entity Recall nghiệp vụ** | Không suy giảm tỷ lệ nhận đúng tên riêng, mã đơn, tên thuốc hoặc số tiền trọng yếu |
 | 6 | **Kiểm tra Silence Hallucination** | Chạy tối thiểu 10 phút khoảng lặng / nhiễu nền; tỷ lệ từ ảo giác nằm dưới ngưỡng cho phép |
-| 7 | **Offline SLA (nếu là Offline)** | End-to-End `RTFx` đạt mục tiêu chi phí; không bùng nổ $O(T^2)$ hoặc OOM trên file 5-30 phút |
+| 7 | **Offline SLA (nếu là Offline)** | End-to-End `RTFx` đạt mục tiêu chi phí; không tăng $O(T^2)$ hoặc OOM trên file 5-30 phút |
 | 8 | **Streaming SLA (nếu là Streaming)** | `First-Token p95`, `Chunk p95/p99 < chunk_ms` ở tải đa luồng cực đại; `Flicker UER <= 8%` |
 | 9 | **Kế hoạch Shadow & Canary** | Đã cấu hình chạy song song (Shadow) 24-48h trên traffic thật để đối chiếu phân phối thực |
 | 10 | **Kế hoạch Rollback < 5 phút** | Giữ nguyên artifact & config của Baseline cũ; có nút chuyển ngược ngay khi p95 hoặc WER cảnh báo |
 
 ::: {.callout-warning}
 ### Không bao giờ nhảy thẳng từ Offline Benchmark lên 100% Production Traffic
-Ngay cả khi toàn bộ 6/6 điều kiện của Sign-off Gate đều `PASS`, tập test nội bộ vẫn luôn đi sau thực tế vài tuần đến vài tháng (micro mới, codec mạng di động mới, từ khóa xu hướng mới). Luôn chạy **Shadow Mode** (ghi log song song nhưng chưa trả về người dùng) ít nhất 24 giờ, sau đó mới mở **Canary 5% -> 25% -> 100%**.
+Ngay cả khi toàn bộ điều kiện của Sign-off Gate đều `PASS`, tập test nội bộ vẫn luôn đi sau thực tế vài tuần đến vài tháng (micro mới, codec mạng di động mới, từ khóa xu hướng mới). Luôn chạy **Shadow Mode** (ghi log song song nhưng chưa trả về người dùng) ít nhất 24 giờ, sau đó mới mở **Canary 5% -> 25% -> 100%**.
 :::
 
 ::: {.callout-tip}
 ### Cheat Sheet: Lệnh tái lập nhanh toàn bộ bộ kiểm định trong repo
 - Chạy unit test & kiểm định nội dung giáo trình: `uv run pytest -v`
 - Sinh lại báo cáo cổng phê duyệt mới nhất: `uv run python -m asr_bench.report_review --report-md reports/latest-benchmark-review.qmd`
-- Xem báo cáo mới nhất trên web: mở mục **Automated Review Gate** trên thanh điều hướng.
+- Xem báo cáo mới nhất trên web: mở mục **Sign-off Gate** trên thanh điều hướng.
 :::
 
 ## Bài tập tự kiểm tra
@@ -230,7 +230,7 @@ Ngay cả khi toàn bộ 6/6 điều kiện của Sign-off Gate đều `PASS`, t
 <details>
 <summary>Xem gợi ý đáp án</summary>
 
-1. Vì trong hệ thống vận hành thực tế, các lỗi nghiêm trọng không thể bù trừ cho nhau: một mô hình giảm 3% WER nhưng có `Chunk p99 = 280 ms > 160 ms` hoặc bị hallucination nặng trên khoảng lặng vẫn sẽ làm sập trải nghiệm người dùng dù điểm trung bình cộng có vẻ cao.
+1. Vì trong hệ thống vận hành thực tế, các lỗi nghiêm trọng không thể bù trừ cho nhau: một mô hình giảm 3% WER nhưng có `Chunk p99 = 280 ms > 160 ms` hoặc bị hallucination nặng trên khoảng lặng vẫn sẽ làm hỏng trải nghiệm người dùng dù điểm trung bình cộng có vẻ cao.
 2. Trong 24 giờ Shadow Mode, cần theo dõi sát: (1) `Chunk compute p95/p99` và mức dùng CPU/VRAM dưới tải thực giờ cao điểm, (2) tỷ lệ câu rỗng / câu dài bất thường (dấu hiệu sớm của hallucination hoặc cắt biên VAD), và (3) lấy mẫu ngẫu nhiên 100-200 câu có sự khác biệt lớn nhất giữa Baseline và Candidate để kỹ sư/annotator nghe kiểm chứng định tính.
 
 </details>

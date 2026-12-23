@@ -1,0 +1,247 @@
+---
+title: "07. Nhận diện Con số 'Phông bạt', Làm quá & Thổi phồng trong Báo cáo ASR"
+subtitle: "Giải phẫu 7 thủ thuật thổi phồng số liệu (Relative WERR, cắt outlier, Oracle VAD, model-only RTFx, p-hacking) bằng chứng minh định lượng"
+---
+
+## Tại sao cần một chương riêng để bóc tách "con số phông bạt"?
+
+Ở Module 06, chúng ta đã học cách đọc một báo cáo kỹ thuật chuẩn và phát hiện các ô thông tin bị thiếu. Tuy nhiên, trong thực tế làm việc với báo cáo nội bộ, slide tổng kết quý hoặc tài liệu chào hàng từ nhà cung cấp (vendor pitch), vấn đề phổ biến hơn không phải là *bỏ trống số liệu*, mà là **trình bày số liệu thật theo cách phóng đại cảm giác cải thiện** (vanity metrics / metric inflation).
+
+Những con số này về mặt phép tính không hẳn là bịa đặt, nhưng bị tách khỏi ngữ cảnh (mẫu số, phân phối đuôi, điều kiện biên), dẫn đến quyết định sai lệch khi đầu tư hạ tầng hoặc đưa mô hình lên production. Chương này phân tích **7 thủ thuật làm quá số liệu phổ biến nhất trong ASR**, chứng minh cơ chế toán học đứng sau mỗi thủ thuật bằng code chạy trên CPU, và cung cấp bộ câu hỏi đối chất trực tiếp.
+
+## Bản đồ 7 thủ thuật "phông bạt" số liệu ASR
+
+```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#F8FAFC', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#CBD5E1', 'lineColor': '#475569', 'fontFamily': 'Inter, system-ui, sans-serif'}}}%%
+flowchart TD
+    CLAIM["Tiêu đề hấp dẫn trong báo cáo / slide<br/>('Giảm 25% lỗi', 'Nhanh 150x', 'Latency 35ms')"]:::in
+
+    CLAIM --> T1["1. Relative WERR trên nền Clean thấp<br/>(2.0% -> 1.5% = 'Giảm 25% lỗi')"]:::warn
+    CLAIM --> T2["2. Lọc bỏ âm thầm 5% câu Outlier<br/>(Cắt bỏ hallucination trước khi tính WER)"]:::warn
+    CLAIM --> T3["3. Oracle VAD & Normalizer thiên vị<br/>(Chấm trên đoạn cắt tay, bỏ VAD thật)"]:::warn
+    CLAIM --> T4["4. Model-only RTFx ở BS=64 cắt đều<br/>(Bỏ qua decode audio, VAD, padding)"]:::warn
+    CLAIM --> T5["5. Mean Latency thay cho p95/p99<br/>(Giấu chunk_ms + lookahead + đuôi nghẽn)"]:::warn
+    CLAIM --> T6["6. Thử 20 cấu hình, chỉ báo cáo 1<br/>(p-hacking / Winner's Curse không hold-out)"]:::warn
+    CLAIM --> T7["7. Hotword 20 từ suy rộng thành SOTA<br/>(Không đo false-trigger trên câu thường)"]:::warn
+
+    T1 --> CHECK["Bộ kiểm định đối chất (Forensic Audit)<br/>Đòi số tuyệt đối + Raw Unfiltered + E2E + Hold-out"]:::out
+    T2 --> CHECK
+    T3 --> CHECK
+    T4 --> CHECK
+    T5 --> CHECK
+    T6 --> CHECK
+    T7 --> CHECK
+
+    classDef in fill:#EFF6FF,stroke:#2563EB,color:#1E3A8A,stroke-width:1.5px;
+    classDef warn fill:#FEF2F2,stroke:#DC2626,color:#991B1B,stroke-width:1.5px;
+    classDef out fill:#ECFDF5,stroke:#059669,color:#065F46,stroke-width:1.5px;
+```
+
+## Phân tích chi tiết 7 thủ thuật làm quá & Cách lật tẩy
+
+### 1. Phóng đại bằng Relative WERR trên nền Clean thấp
+
+Công thức giảm lỗi tương đối (Relative Word Error Rate Reduction - **WERR**) là:
+
+$$\text{WERR} = \frac{\text{WER}_{\text{base}} - \text{WER}_{\text{cand}}}{\text{WER}_{\text{base}}} \times 100\%$$
+
+Thủ thuật nằm ở mẫu số $\text{WER}_{\text{base}}$:
+- Trên tập đọc phòng thu sạch có $\text{WER}_{\text{base}} = 2.0\%$, giảm xuống $1.5\%$ chỉ là **0.5 điểm phần trăm tuyệt đối** (tức là trong 200 từ mới đúng thêm đúng 1 từ), nhưng khi viết theo Relative WERR lại biến thành tiêu đề **"Giảm tới 25% tỷ lệ lỗi!"**.
+- Trong khi đó, trên lát cắt tổng đài 8 kHz có $\text{WER}_{\text{base}} = 20.0\%$, giảm 0.5 điểm phần trăm xuống $19.5\%$ chỉ là **2.5% Relative WERR**.
+
+**Quy tắc bắt buộc khi đọc:** Không bao giờ chấp nhận một slide chỉ ghi `% Relative WERR`. Luôn yêu cầu ghi đủ bộ ba: **`WER_base (%) -> WER_cand (%) | Delta tuyệt đối (pp) | Relative WERR (%)`**.
+
+### 2. Lọc bỏ âm thầm câu "Outlier" (Outlier Trimming Illusion)
+
+Trong đánh giá ASR, các câu bị hallucination (chèn lặp nhiều từ) hoặc bị nhiễu nặng thường có `WER > 100%`. Một số báo cáo âm thầm loại bỏ 3-5% câu có WER cao nhất với lý do "dữ liệu nhiễu bất thường / lỗi ghi âm" rồi mới tính Corpus WER.
+
+Hệ quả toán học: chỉ cần cắt bỏ đúng 5% câu xấu nhất trong một tập 400 câu có 5% câu bị hallucination, WER toàn tập có thể rơi mạnh nhiều điểm phần trăm dù mô hình **không hề thay đổi một trọng số nào** (xem chứng minh trực tiếp trong phần code bên dưới).
+
+### 3. Benchmark trên đoạn cắt tay (Oracle VAD) thay vì VAD thực tế
+
+Rất nhiều bộ dữ liệu công khai (như các tập cắt sẵn từng utterance 5-10 giây) được phân đoạn bởi con người (**Oracle Segmentation**). Khi đưa lên production, hệ thống phải chạy qua bộ phát hiện tiếng nói tự động (**VAD**). VAD thực tế có thể cắt hụt âm đầu/đuôi câu (tăng Deletion) hoặc lọt đoạn nhiễu nền vào bộ giải mã (tăng Insertion). Báo cáo chỉ đo trên Oracle VAD mà không đo End-to-End với VAD thật sẽ luôn cho điểm đẹp hơn thực tế.
+
+### 4. Phông bạt tốc độ Offline bằng `model.forward()` không đồng bộ hóa
+
+Như đã phân tích ở Module 04, đo `RTFx` chỉ tính phần nhân ma trận của encoder trên tập audio đã cắt sẵn cùng độ dài (không padding waste, không decode MP3/OPUS, không VAD, không `torch.cuda.synchronize()`) sẽ tạo ra con số tốc độ cao ảo, không thể dùng để dự toán chi phí máy chủ trên 1.000 giờ audio.
+
+### 5. Phông bạt độ trễ Streaming bằng giá trị trung bình (`Mean`) và giấu độ trễ thuật toán
+
+Một slide chào hàng Streaming ASR ghi: **"Độ trễ xử lý chỉ 35 ms"** thường giấu đi 2 thành phần lớn nhất mà người dùng thực sự phải chờ (Shangguan et al., 2021):
+1. **Độ trễ thuật toán (`chunk_ms + lookahead_ms`):** Nếu `chunk = 320 ms` và `lookahead = 160 ms`, riêng thời gian gom đủ âm thanh đã là `480 ms`.
+2. **Độ trễ đuôi (`p95`, `p99`) dưới tải đa luồng:** Giá trị trung bình 35 ms ở 1 luồng không nói lên điều gì khi có 16 phiên chạy song song làm `p99` vượt quá `chunk_ms`.
+
+### 6. Thử nhiều cấu hình rồi chọn đúng 1 lần thắng (p-hacking & Winner's Curse)
+
+Khi chạy thử 20 checkpoint hoặc 15 bộ siêu tham số giải mã (beam size, LM weight, insertion bonus) trực tiếp trên tập Test rồi chỉ báo cáo cấu hình có `WER` thấp nhất, kết quả đo bị thiên lệch lạc quan (optimism bias). Theo tuyên bố của Hiệp hội Thống kê Hoa Kỳ (Wasserstein & Lazar, 2016), việc chọn lọc báo cáo sau khi nhìn dữ liệu (selective reporting) làm mất hiệu lực của `p-value` danh nghĩa. Mọi tinh chỉnh phải chạy trên tập **Dev** và chỉ đánh giá đúng 1 lần trên tập **Hold-out Test** độc lập.
+
+### 7. Phông bạt "Entity Recall ~100%" bằng Hotword Boosting danh sách nhỏ
+
+Khi thử nghiệm khả năng nhận tên riêng / tên thuốc, nếu chỉ nạp đúng 20 từ khóa của tập test vào danh sách Contextual Biasing / Hotword Boosting rồi báo cáo "Nhận đúng 98% thực thể", kết quả này rất dễ gây hiểu nhầm. Cần hỏi ngược lại 2 câu:
+- Khi danh sách hotword tăng lên 500-2.000 từ như ngoài thực tế, tỷ lệ nhận đúng còn bao nhiêu?
+- Khi bật hotword boosting, **WER trên các câu không chứa hotword** có bị tăng lên do nhận nhầm (false-trigger Substitution) hay không?
+
+## Thực hành CPU: Chứng minh định lượng 2 chiêu phông bạt & Chạy bộ phát hiện tự động
+
+Đoạn mã dưới đây chạy trực tiếp các hàm trong `asr_bench.vanity_detector` để kiểm chứng bằng số liệu chính xác:
+1. Cùng mức giảm tuyệt đối `0.5 pp`, Relative WERR bị thổi phồng gấp **10 lần** khi đổi từ tập khó (20.0%) sang tập sạch (2.0%).
+2. Cắt bỏ âm thầm 5% câu xấu nhất (outlier trimming) tạo ra mức giảm WER giả tạo mà không cần huấn luyện lại mô hình.
+3. Chạy `audit_vanity_claims()` để gắn cờ rủi ro và xuất câu hỏi đối chất tự động.
+
+```{python}
+import numpy as np
+
+from asr_bench.vanity_detector import (
+    VanityClaimProfile,
+    analyze_relative_vs_absolute_wer,
+    audit_vanity_claims,
+    simulate_outlier_trimming_illusion,
+)
+
+# 1. So sánh Relative WERR vs Absolute WER cùng mức giảm 0.5 pp
+clean_case = analyze_relative_vs_absolute_wer(2.0, 1.5)
+noisy_case = analyze_relative_vs_absolute_wer(20.0, 19.5)
+
+print("=== 1. Hiệu ứng phóng đại Relative WERR trên nền Clean thấp ===")
+print(
+    f"Tập Clean (2.0% -> 1.5%): Abs={clean_case['abs_gain_pp']:+.2f} pp | "
+    f"Rel WERR={clean_case['rel_werr_pct']:5.1f}% | Flag={clean_case['flag']}"
+)
+print(
+    f"Tập Noisy (20.0% -> 19.5%): Abs={noisy_case['abs_gain_pp']:+.2f} pp | "
+    f"Rel WERR={noisy_case['rel_werr_pct']:5.1f}% | Flag={noisy_case['flag']}"
+)
+
+# 2. Ảo giác cắt bỏ 5% câu outlier trên tập 400 câu (20 câu bị hallucination)
+rng = np.random.default_rng(2026)
+lens = rng.integers(8, 22, size=400)
+errs = rng.binomial(lens, 0.085)
+errs[:20] += 18  # 5% câu bị lặp ảo giác
+
+trim5 = simulate_outlier_trimming_illusion(lens, errs, trim_top_pct=5.0)
+print("\n=== 2. Ảo giác cắt bỏ âm thầm 5% câu xấu nhất (không đổi model) ===")
+print(
+    f"Raw WER (N={int(trim5['n_total'])})     : {trim5['raw_wer_pct']:.2f}%\n"
+    f"Trimmed WER (bỏ {int(trim5['n_dropped'])} câu): {trim5['trimmed_wer_pct']:.2f}%\n"
+    f"Mức giảm GIẢ TẠO      : {trim5['fake_abs_gain_pp']:+.2f} pp "
+    f"({trim5['fake_rel_werr_pct']:.1f}% Relative WERR giả!)"
+)
+
+# 3. Bộ kiểm toán tự động phát hiện hồ sơ làm quá số liệu
+pitch = VanityClaimProfile(
+    report_name="Vendor Pitch: 'Giảm 25% lỗi & Latency 35 ms'",
+    headline_uses_relative_werr_only=True,
+    undisclosed_outlier_trimming=True,
+    uses_oracle_vad_segments=True,
+    rtfx_is_model_only_no_e2e=True,
+    streaming_reports_mean_only_no_p95=True,
+    tuned_on_test_without_holdout=False,
+)
+audit = audit_vanity_claims(pitch)
+print(f"\n=== 3. Forensic Audit: {audit['report_name']} ===")
+print(f"Mức rủi ro phông bạt: {audit['risk_level']} ({audit['triggered_count']}/6 cờ đỏ)")
+for idx, q in enumerate(audit["forensic_questions"], start=1):
+    print(f"  Q{idx}. {q}")
+```
+
+### Trực quan hóa: Đường cong thổi phồng Relative WERR và Ảo giác cắt Outlier
+
+```{python}
+#| code-fold: true
+#| fig-cap: "Bên trái: Cùng mức giảm 0.5 pp tuyệt đối nhưng Relative WERR vọt lên 25% khi Baseline thấp. Bên phải: WER tụt giả tạo theo tỷ lệ câu outlier bị âm thầm lọc bỏ."
+import matplotlib.pyplot as plt
+import numpy as np
+
+from asr_bench.plotting import PALETTE, add_badge, apply_publication_style, style_axes
+from asr_bench.vanity_detector import simulate_outlier_trimming_illusion
+
+apply_publication_style()
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.8))
+
+# Panel 1: Relative WERR for a fixed 0.5 pp absolute gain across baseline WERs
+baselines = np.array([2.0, 4.0, 6.0, 10.0, 15.0, 20.0])
+rel_werrs = 100.0 * 0.5 / baselines
+
+ax1.plot(baselines, rel_werrs, marker="o", lw=2.4, color=PALETTE["rose"], label="Relative WERR (%) khi giảm cố định 0.5 pp")
+ax1.fill_between(baselines[:2], 0, rel_werrs[:2], color=PALETTE["rose"], alpha=0.12)
+
+for b, r in zip(baselines, rel_werrs, strict=True):
+    ax1.text(b, r + 1.0, f"{r:.1f}%", ha="center", va="bottom", fontsize=8.3, fontweight="bold", color=PALETTE["navy"])
+
+style_axes(
+    ax1,
+    title="Cùng giảm 0.5 pp: Relative WERR tăng vọt khi nền Clean thấp",
+    xlabel="Baseline WER (%)",
+    ylabel="Relative WERR (%)",
+)
+ax1.set_ylim(0, 31.0)
+ax1.legend(frameon=False, loc="upper right", fontsize=8.3)
+add_badge(ax1, "2.0%->1.5% = 'Giảm 25%'", color=PALETTE["rose"], x=0.98, y=0.78, ha="right", va="top")
+
+# Panel 2: Corpus WER drop purely from silently trimming top X% worst utterances
+trim_grid = [0.0, 1.0, 2.0, 3.0, 5.0, 8.0, 10.0]
+trim_wers = [simulate_outlier_trimming_illusion(lens, errs, trim_top_pct=t)["trimmed_wer_pct"] for t in trim_grid]
+
+ax2.plot(trim_grid, trim_wers, marker="s", lw=2.4, color=PALETTE["blue"], label="Corpus WER sau khi lọc outlier")
+ax2.axhline(trim_wers[0], ls="--", lw=1.3, color=PALETTE["slate"], alpha=0.85, label=f"WER thật không lọc ({trim_wers[0]:.2f}%)")
+
+for t, w in zip([0.0, 5.0, 10.0], [trim_wers[0], trim_wers[4], trim_wers[6]], strict=True):
+    ax2.annotate(
+        f"{w:.2f}%",
+        (t, w),
+        xytext=(6, 7),
+        textcoords="offset points",
+        fontsize=8.4,
+        fontweight="bold",
+        color=PALETTE["navy"],
+    )
+
+style_axes(
+    ax2,
+    title="Ảo giác lọc Outlier: WER tụt mạnh mà không đổi mô hình",
+    xlabel="Tỷ lệ câu xấu nhất bị lọc bỏ âm thầm (%)",
+    ylabel="Corpus WER báo cáo (%)",
+)
+ax2.set_ylim(0, max(trim_wers) * 1.22)
+ax2.legend(frameon=False, loc="lower left", fontsize=8.3)
+add_badge(ax2, "Bỏ 5% câu -> giảm giả >5 pp", color=PALETTE["amber"], x=0.98, y=0.95, ha="right", va="top")
+
+fig.tight_layout(pad=1.8)
+plt.show()
+```
+
+::: {.callout-warning}
+### Dấu hiệu nhận biết nhanh nhất một slide "làm quá": Thiếu mẫu số và điều kiện biên
+Bất cứ khi nào một báo cáo hoặc nhà cung cấp đưa ra con số gây ấn tượng mạnh ("giảm 30% lỗi", "nhanh gấp 10 lần", "độ trễ dưới 40 ms") nhưng **không ghi kèm mẫu số** (số câu, Baseline WER tuyệt đối, danh sách lát cắt, phần cứng + batch size + End-to-End hay model-only), hãy mặc định xếp con số đó vào nhóm **chưa được kiểm chứng** cho đến khi nhận được bảng số liệu gốc (raw per-utterance CSV/JSONL).
+:::
+
+::: {.callout-tip}
+### Cheat Sheet: 5 yêu cầu bằng chứng gốc để triệt tiêu mọi con số phông bạt
+1. **Xin file dự đoán thô (`predictions.jsonl`)** của cả Baseline và Candidate trên đúng tập test khóa SHA-256 để tự chạy lại chấm điểm bằng normalizer của mình.
+2. **Bắt buộc ghi song song** `WER tuyệt đối (pp)` và `Relative WERR (%)` trên từng lát cắt; cấm chỉ ghi một con số Relative.
+3. **Kiểm tra đủ tổng số câu (`N`)** khớp 100% với manifest gốc, xác nhận không có câu nào bị lọc bỏ với lý do "outlier".
+4. **Đo End-to-End** với VAD thực tế (cho Offline/Long-form) và với bộ điều nhịp thời gian thực + tải đa luồng (cho Streaming).
+5. **Yêu cầu kết quả trên tập Hold-out** hoàn toàn tách biệt với tập Dev dùng để chọn checkpoint và tinh chỉnh tham số giải mã.
+:::
+
+## Bài tập tự kiểm tra
+
+1. Một báo cáo công bố: *"Mô hình mới đạt 22% Relative WERR trên tập đọc sạch (Baseline 1.8% -> Candidate 1.4%), đề xuất thay thế hệ thống tổng đài 8 kHz hiện tại."* Có 2 lỗi phông bạt nào trong câu tuyên bố này?
+2. Nếu bạn nghi ngờ một đối tác đã lọc bỏ các câu bị hallucination (`WER > 100%`) trước khi gửi bảng tổng hợp WER, cách kiểm tra đơn giản và chắc chắn nhất là gì?
+
+<details>
+<summary>Xem gợi ý đáp án</summary>
+
+1. Hai lỗi rõ ràng: (a) **Phóng đại Relative WERR trên nền Clean thấp** (`1.8% -> 1.4%` chỉ là mức giảm tuyệt đối rất nhỏ `0.4 pp`, nhưng viết thành `22%` gây cảm giác đột phá); và (b) **Lệch miền ứng dụng (Domain mismatch)** khi dùng kết quả trên tập đọc sạch để đề xuất thay thế mô hình cho tổng đài 8 kHz mà không có số liệu trên lát cắt 8 kHz.
+2. Đối chiếu **tổng số câu (`N`) và tổng số từ tham chiếu (`Total Ref Words`)** trong bảng kết quả với tệp manifest chuẩn đã khóa SHA-256; đồng thời yêu cầu tệp kết quả chi tiết từng câu (`per-utterance CSV/JSONL`) để tự kiểm tra phân phối các câu có `Insertion` cao nhất và tính lại WER/MER không lọc.
+
+</details>
+
+## Tài liệu tham khảo
+
+- Wasserstein, R. L., & Lazar, N. A. (2016). *The ASA Statement on p-Values: Context, Process, and Purpose*. The American Statistician, 70(2), 129-133.
+- Gandhi, S., von Platen, P., & Rush, A. M. (2022). *ESB: A Benchmark For Multi-Domain End-to-End Speech Recognition*. arXiv:2210.13352.
+- Shangguan, Y., et al. (2021). *Dissecting User-Perceived Latency of On-Device E2E Speech Recognition*. Proc. Interspeech 2021, pp. 4553-4557.
+- Radford, A., et al. (2023). *Robust Speech Recognition via Large-Scale Weak Supervision*. ICML 2023.

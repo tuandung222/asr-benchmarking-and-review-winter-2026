@@ -25,6 +25,12 @@ from asr_bench.streaming_bench import (
     simulate_streaming_concurrency,
     simulate_streaming_latency_profile,
 )
+from asr_bench.vanity_detector import (
+    VanityClaimProfile,
+    analyze_relative_vs_absolute_wer,
+    audit_vanity_claims,
+    simulate_outlier_trimming_illusion,
+)
 
 
 def test_metrics_wer_mer_wil_nfc_and_entity_recall() -> None:
@@ -99,3 +105,32 @@ def test_scientist_report_audit_and_gate(tmp_path: Path) -> None:
     res = run_benchmark_signoff_gate(report_md=rep_md)
     assert res["gate_passed"] is True
     assert rep_md.is_file()
+
+
+def test_vanity_detector_and_outlier_trimming() -> None:
+    rel = analyze_relative_vs_absolute_wer(2.0, 1.5)
+    assert rel["abs_gain_pp"] == 0.5
+    assert rel["rel_werr_pct"] == 25.0
+    assert rel["inflated_relative_headline"] is True
+
+    rng = np.random.default_rng(123)
+    lens = rng.integers(8, 22, size=400)
+    errs = rng.binomial(lens, 0.08)
+    errs[:20] += 18  # Inject 5% hallucination outliers
+    trim = simulate_outlier_trimming_illusion(lens, errs, trim_top_pct=5.0)
+    assert trim["trimmed_wer_pct"] < trim["raw_wer_pct"]
+    assert trim["fake_abs_gain_pp"] > 3.0
+
+    bad = VanityClaimProfile(
+        report_name="Vendor Pitch v1",
+        headline_uses_relative_werr_only=True,
+        undisclosed_outlier_trimming=True,
+        uses_oracle_vad_segments=True,
+        rtfx_is_model_only_no_e2e=True,
+        streaming_reports_mean_only_no_p95=False,
+        tuned_on_test_without_holdout=True,
+    )
+    audit = audit_vanity_claims(bad)
+    assert audit["risk_level"] == "HIGH"
+    assert audit["triggered_count"] == 5
+    assert len(audit["forensic_questions"]) == 5

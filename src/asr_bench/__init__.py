@@ -9,4 +9,5 @@ __all__ = [
     "report_review",
     "significance",
     "streaming_bench",
+    "vanity_detector",
 ]

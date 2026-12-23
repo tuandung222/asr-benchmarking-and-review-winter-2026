@@ -18,4 +18,5 @@ subtitle: "Các thuật ngữ cốt lõi về ASR Benchmarking (Offline & Stream
 | **RTF (Real-Time Factor)** | `compute_time / audio_duration`. `RTF < 1.0` nghĩa là xử lý nhanh hơn thời gian thực; streaming an toàn thường yêu cầu `RTF <= 0.25`. |
 | **RTFx (Inverse RTF)** | `audio_duration / compute_time` (`= 1 / RTF`). Thước đo thông lượng offline phổ biến trên Hugging Face Open ASR Leaderboard: `RTFx = 50x` nghĩa là xử lý 50 giây audio trong 1 giây tính toán. |
 | **WER (Word Error Rate)** | `(S + D + I) / (H + S + D)`. Có thể vượt `100%` nếu mô hình sinh lặp (insertion burst / hallucination). |
+| **WERR (Relative WER Reduction)** | `(WER_base - WER_cand) / WER_base * 100%`. Dễ bị dùng để thổi phồng trên tập clean có nền WER rất thấp (ví dụ `2.0% -> 1.5%` = `25% WERR` nhưng chỉ giảm `0.5 pp` tuyệt đối). |
 | **WIL (Word Information Lost)** | Thước đo xấp xỉ mức thông tin bị mất dựa trên tỷ lệ khớp trên cả reference lẫn hypothesis: `1 - (H/N_ref) * (H/N_hyp)` (Morris et al., 2004). |
