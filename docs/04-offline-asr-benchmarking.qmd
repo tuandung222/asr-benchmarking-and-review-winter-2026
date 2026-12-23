@@ -40,9 +40,9 @@ flowchart LR
 
 ### 3 vấn đề kỹ thuật quyết định hiệu năng Offline ASR
 
-1. **Bão hòa Batch Size & Padding Waste:** Ở `BS = 1`, phần cứng thường bị giới hạn bởi băng thông bộ nhớ (memory-bandwidth bound), nên `RTFx` thấp. Khi tăng `BS` lên `8 -> 16 -> 32`, `RTFx` tăng mạnh cho đến điểm bão hòa tính toán (compute-bound knee). Tuy nhiên, nếu ghép 1 câu dài 2 giây với 1 câu dài 28 giây thành cùng một batch 2 mà không sắp xếp theo độ dài (**length bucketing**), riêng câu ngắn phải đệm 26 giây rỗng (92.9% khung hình của nó), và toàn batch lãng phí $26 / (2 \times 28) = 46.4\%$ phép tính vào padding.
+1. **Bão hòa Batch Size & Lãng phí Padding:** Ở `BS = 1`, phần cứng thường bị giới hạn bởi băng thông bộ nhớ (memory-bandwidth bound), nên `RTFx` thấp. Khi tăng `BS` lên `8 -> 16 -> 32`, `RTFx` tăng mạnh cho đến điểm bão hòa tính toán (compute-bound knee). Tuy nhiên, nếu ghép 1 câu dài 2 giây với 1 câu dài 28 giây thành cùng một batch 2 mà không sắp xếp theo độ dài (**length bucketing**), riêng câu ngắn phải chèn thêm 26 giây đệm rỗng (92.9% độ dài của nó), và toàn batch lãng phí $26 / (2 \times 28) = 46.4\%$ phép tính vào padding.
 2. **Độ phức tạp $O(T^2)$ trên Long-form Audio:** Các encoder dùng Self-Attention toàn cục có bộ nhớ và thời gian attention tăng theo bình phương độ dài $T$ (Rekesh et al., 2023). Một file dài nhiều phút không thể đẩy thẳng vào full-attention mà không chia cửa sổ bằng VAD hoặc cơ chế sliding window có vùng chồng lấp (overlap-add).
-3. **Đường biên Pareto (Pareto Frontier):** Trong thực tế không có mô hình "tốt nhất tuyệt đối", mà chỉ có tập các mô hình không bị trội (non-dominated) trên hai trục **WER thấp** và **RTFx cao**. Mọi mô hình nằm phía sau đường biên Pareto (vừa chậm hơn vừa sai nhiều hơn một mô hình khác) đều bị loại ngay ở vòng đánh giá.
+3. **Đường biên Pareto (Pareto Frontier):** Trong thực tế không có mô hình "tốt nhất tuyệt đối", mà chỉ có tập các mô hình không bị mô hình nào khác vượt qua ở cả hai chiều (non-dominated) trên trục **WER thấp** và **RTFx cao**. Mọi mô hình nằm phía sau đường biên Pareto (vừa chậm hơn vừa sai nhiều hơn một mô hình khác) đều bị loại ngay ở vòng đánh giá.
 
 ## Thực hành CPU: Mô phỏng Batch Scaling, Long-form $O(T^2)$ và Đường biên Pareto
 
@@ -87,7 +87,7 @@ print("\n=== 3. Đường biên Pareto (WER thấp & RTFx cao) ===")
 print("Các mô hình trên đường biên:", frontier)
 ```
 
-Kết quả chỉ rõ: `Conformer-AED-Legacy` (`8.2%` WER, `35x`), `Zipformer-Offline-M` (`7.9%`, `110x`) và `Distil-Whisper-Custom` (`7.7%`, `72x`) đều bị lấn át (dominated) bởi bộ ba trên đường biên Pareto là `Whisper-Large-v3`, `Whisper-Large-v3-Turbo` và `FastConformer-CTC-XL`.
+Kết quả chỉ rõ: `Conformer-AED-Legacy` (`8.2%` WER, `35x`), `Zipformer-Offline-M` (`7.9%`, `110x`) và `Distil-Whisper-Custom` (`7.7%`, `72x`) đều kém hơn ở cả hai chiều (dominated) so với bộ ba trên đường biên Pareto là `Whisper-Large-v3`, `Whisper-Large-v3-Turbo` và `FastConformer-CTC-XL`.
 
 ### Trực quan hóa: Đường cong bão hòa Batch Size và Đường biên Pareto Offline ASR
 
@@ -128,7 +128,7 @@ ax1_r.set_ylim(0, max(lat) * 1.28)
 lines1, labels1 = ax1.get_legend_handles_labels()
 lines2, labels2 = ax1_r.get_legend_handles_labels()
 ax1.legend(lines1 + lines2, labels1 + labels2, frameon=False, loc="upper left", fontsize=8.4)
-add_badge(ax1, "Điểm ngọt: BS 16-32", color=PALETTE["teal"], x=0.98, y=0.08, ha="right", va="bottom")
+add_badge(ax1, "Vùng tối ưu: BS 16-32", color=PALETTE["teal"], x=0.98, y=0.08, ha="right", va="bottom")
 
 # Panel 2: Pareto Frontier (WER vs RTFx)
 cands = [
@@ -192,7 +192,7 @@ style_axes(
 ax2.set_xlim(10, 165)
 ax2.set_ylim(5.8, 8.8)
 ax2.legend(frameon=False, loc="upper right", fontsize=8.5)
-add_badge(ax2, "Loại 3 mô hình bị lấn át", color=PALETTE["slate"], x=0.02, y=0.06, ha="left", va="bottom")
+add_badge(ax2, "Loại 3 mô hình kém cả 2 chiều", color=PALETTE["slate"], x=0.02, y=0.06, ha="left", va="bottom")
 
 fig.tight_layout(pad=1.8)
 plt.show()

@@ -5,7 +5,7 @@ subtitle: "Giải phẫu WER, CER, MER, WIL, S/D/I, Entity Recall và ảnh hư�
 
 ## Tại sao WER có thể vượt quá 100% và dễ bị bóp méo bởi bộ chuẩn hóa?
 
-Word Error Rate (WER) là chỉ số phổ biến nhất trong ASR, được tính từ phép căn chỉnh khoảng cách chỉnh sửa tối thiểu (minimum-edit alignment) giữa chuỗi từ tham chiếu (Reference, $R$) và chuỗi từ dự đoán (Hypothesis, $H$):
+Word Error Rate (WER) là chỉ số phổ biến nhất trong ASR, được tính từ phép so khớp tối thiểu số thao tác sửa (minimum-edit alignment / Levenshtein) giữa chuỗi từ tham chiếu (Reference, $R$) và chuỗi từ dự đoán (Hypothesis, $H$):
 
 $$\text{WER} = \frac{S + D + I}{N} = \frac{S + D + I}{H + S + D}$$
 
@@ -30,7 +30,7 @@ với $P = H + S + I$ là tổng số từ trong câu dự đoán.
 |---|---|---|---|
 | **WER** | $[0, +\infty)$ | Chuẩn công nghiệp, dễ so sánh với mọi bài báo và leaderboard | Mọi báo cáo ASR tiếng Anh, tiếng Việt |
 | **CER** | $[0, +\infty)$ | Nhạy với lỗi chính tả, lỗi dấu thanh tiếng Việt, không phụ thuộc cách tách từ | Tiếng Việt (âm tiết/dấu), tiếng Trung/Nhật, lỗi tên riêng |
-| **MER** | $[0, 1]$ | Xác suất một vị trí căn chỉnh bị sai; không bị nổ khi $I$ quá lớn | So sánh mô hình dễ lặp chữ (Whisper/AED) với CTC/RNN-T |
+| **MER** | $[0, 1]$ | Xác suất một vị trí so khớp bị sai; luôn bị chặn trên ở 100% kể cả khi $I$ rất lớn | So sánh mô hình dễ lặp chữ (Whisper/AED) với CTC/RNN-T |
 | **WIL** | $[0, 1]$ | Xấp xỉ lượng thông tin bị mất dựa trên tích độ chính xác và độ phủ ($H/N \times H/P$) | Đánh giá chất lượng đọc hiểu nhanh cho người dùng cuối |
 | **Entity Recall** | $[0, 100\%]$ | Đo tỷ lệ nhận đúng các thực thể nghiệp vụ (tên thuốc, mã đơn, số tiền, địa chỉ) | Tổng đài CSKH, y tế, tài chính, lệnh điều khiển |
 
@@ -148,7 +148,7 @@ totals = sub_p + del_p + ins_p
 for i, tot in enumerate(totals):
     ax1.text(i, tot + 0.35, f"WER {tot:.1f}%", ha="center", va="bottom", fontsize=8.8, fontweight="bold")
 
-style_axes(ax1, title="Phân rã S/D/I: Cùng WER ~11% nhưng bệnh lý khác hẳn", ylabel="Tỷ lệ lỗi (%)")
+style_axes(ax1, title="Phân rã S/D/I: Cùng WER ~11% nhưng bản chất lỗi khác hẳn", ylabel="Tỷ lệ lỗi (%)")
 ax1.set_xticks(xp)
 ax1.set_xticklabels(profiles, fontsize=8.6)
 ax1.set_ylim(0, 15.8)
@@ -172,7 +172,7 @@ ax2.axhline(100.0, ls="--", lw=1.1, color=PALETTE["slate"], alpha=0.8)
 
 style_axes(
     ax2,
-    title="WER bùng nổ >100% khi lặp chữ, còn MER/WIL bị chặn",
+    title="WER vượt quá 100% khi lặp chữ, còn MER/WIL bị chặn",
     xlabel="Số từ ảo giác chèn thêm (Insertions) trên câu 9 từ",
     ylabel="Giá trị chỉ số (%)",
 )

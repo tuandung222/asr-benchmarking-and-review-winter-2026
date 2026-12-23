@@ -20,7 +20,7 @@ Với $K$ câu (hoặc phân đoạn độc lập) trên tập test, gọi $e_{A
 
 $$d_i = e_{A,i} - e_{B,i}, \qquad \bar{d} = \frac{1}{K}\sum_{i=1}^{K} d_i, \qquad s_d^2 = \frac{1}{K - 1}\sum_{i=1}^{K}(d_i - \bar{d})^2$$
 
-Theo định lý giới hạn trung tâm (khi $K$ đủ lớn, thường $K \ge 50$), thống kê kiểm định $Z$ tuân theo phân phối chuẩn tắc $\mathcal{N}(0, 1)$ dưới giả thuyết không $H_0: \mathbb{E}[d_i] = 0$:
+Theo định lý giới hạn trung tâm (khi $K$ đủ lớn, thường $K \ge 50$), thống kê kiểm định $Z$ tuân theo phân phối chuẩn tắc $\mathcal{N}(0, 1)$ dưới giả thuyết không (null hypothesis) $H_0: \mathbb{E}[d_i] = 0$:
 
 $$Z = \frac{\bar{d}}{s_d / \sqrt{K}}, \qquad p = 2 \cdot (1 - \Phi(|Z|)) = \operatorname{erfc}\!\left(\frac{|Z|}{\sqrt{2}}\right)$$
 
@@ -53,7 +53,7 @@ flowchart LR
 
 ## Kích thước tập test cần bao nhiêu câu để phát hiện cải thiện nhỏ?
 
-Trước khi đánh giá một cải tiến nhỏ (ví dụ giảm 0.4 điểm phần trăm WER tuyệt đối), cần ước lượng lực kiểm định (statistical power). Theo công thức cỡ mẫu chuẩn cho kiểm định ghép cặp hai phía ($\alpha = 0.05$, $\text{power} = 80\%$), số câu cần thiết tỷ lệ nghịch với bình phương mức cải thiện $\Delta^2$:
+Trước khi đánh giá một cải tiến nhỏ (ví dụ giảm 0.4 điểm phần trăm WER tuyệt đối), cần ước lượng lực kiểm định (statistical power: xác suất phát hiện đúng khi mô hình mới thực sự tốt hơn). Theo công thức cỡ mẫu chuẩn cho kiểm định ghép cặp hai phía ($\alpha = 0.05$, $\text{power} = 80\%$), số câu cần thiết tỷ lệ nghịch với bình phương mức cải thiện $\Delta^2$:
 
 $$K \propto \left(\frac{\sigma_d}{\Delta}\right)^2$$
 
@@ -188,8 +188,8 @@ plt.show()
 ```
 
 ::: {.callout-warning}
-### Cạm bẫy Multiple Comparisons (Hiệu ứng "Chọn hạt giống đẹp nhất")
-Nếu một nhóm thử nghiệm 15 cấu hình giải mã (beam size, LM weight, length penalty) trên cùng một tập test và chỉ báo cáo cấu hình có $p = 0.04$ tốt nhất, xác suất xảy ra dương tính giả (Type I error) không còn là 5% nữa mà tăng lên tới $1 - (1 - 0.05)^{15} = 53.7\%$.
+### Cạm bẫy Multiple Comparisons (Thử nhiều cấu hình rồi chọn cấu hình đẹp nhất)
+Nếu một nhóm thử nghiệm 15 cấu hình giải mã (beam size, LM weight, length penalty) trên cùng một tập test và chỉ báo cáo cấu hình có $p = 0.04$ tốt nhất, xác suất báo thắng giả (false positive / Type I error) không còn là 5% nữa mà tăng lên tới $1 - (1 - 0.05)^{15} = 53.7\%$.
 **Cách phòng chống:** Tuning siêu tham số bắt buộc chạy trên tập **Dev/Validation**. Tập **Test** chỉ dùng đúng một lần cho mô hình ứng viên cuối cùng (hoặc áp dụng hiệu chỉnh Bonferroni $\alpha' = \alpha / m$ khi so sánh đồng thời $m$ ứng viên).
 :::
 

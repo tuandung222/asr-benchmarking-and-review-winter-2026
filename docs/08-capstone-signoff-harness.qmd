@@ -1,6 +1,6 @@
 ---
 title: "08. Capstone: Automated A/B Benchmark Harness & Production Sign-off Gate"
-subtitle: "Tổng hợp toàn bộ hệ thống đo lường Offline, Streaming, kiểm định thống kê, chống phông bạt và cổng phê duyệt tự động Fail-Closed"
+subtitle: "Tổng hợp toàn bộ hệ thống đo lường Offline, Streaming, kiểm định thống kê, chống phông bạt và cổng phê duyệt tự động Fail-Closed (trượt 1 mục là chặn ngay)"
 ---
 
 ## Đưa toàn bộ quy trình kiểm toán vào một cổng tự động (Fail-Closed Gate)

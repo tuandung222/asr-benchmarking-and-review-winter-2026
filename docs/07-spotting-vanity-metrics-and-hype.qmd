@@ -74,7 +74,7 @@ Một slide chào hàng Streaming ASR ghi: **"Độ trễ xử lý chỉ 35 ms"*
 
 ### 6. Thử nhiều cấu hình rồi chọn đúng 1 lần thắng (p-hacking & Winner's Curse)
 
-Khi chạy thử 20 checkpoint hoặc 15 bộ siêu tham số giải mã (beam size, LM weight, insertion bonus) trực tiếp trên tập Test rồi chỉ báo cáo cấu hình có `WER` thấp nhất, kết quả đo bị thiên lệch lạc quan (optimism bias). Theo tuyên bố của Hiệp hội Thống kê Hoa Kỳ (Wasserstein & Lazar, 2016), việc chọn lọc báo cáo sau khi nhìn dữ liệu (selective reporting) làm mất hiệu lực của `p-value` danh nghĩa. Mọi tinh chỉnh phải chạy trên tập **Dev** và chỉ đánh giá đúng 1 lần trên tập **Hold-out Test** độc lập.
+Khi chạy thử 20 checkpoint hoặc 15 bộ siêu tham số giải mã (beam size, LM weight, insertion bonus) trực tiếp trên tập Test rồi chỉ báo cáo cấu hình có `WER` thấp nhất, kết quả đo bị lệch về phía quá lạc quan (optimism bias). Theo tuyên bố của Hiệp hội Thống kê Hoa Kỳ (Wasserstein & Lazar, 2016), việc chọn lọc báo cáo sau khi nhìn dữ liệu (selective reporting) làm mất giá trị kiểm định của `p-value` tính được. Mọi tinh chỉnh phải chạy trên tập **Dev** và chỉ đánh giá đúng 1 lần trên tập **Hold-out Test** độc lập.
 
 ### 7. Phông bạt "Entity Recall ~100%" bằng Hotword Boosting danh sách nhỏ
 
@@ -140,7 +140,7 @@ pitch = VanityClaimProfile(
 )
 audit = audit_vanity_claims(pitch)
 print(f"\n=== 3. Forensic Audit: {audit['report_name']} ===")
-print(f"Mức rủi ro phông bạt: {audit['risk_level']} ({audit['triggered_count']}/6 cờ đỏ)")
+print(f"Mức rủi ro phông bạt: {audit['risk_level']} ({audit['triggered_count']}/6 dấu hiệu cảnh báo)")
 for idx, q in enumerate(audit["forensic_questions"], start=1):
     print(f"  Q{idx}. {q}")
 ```
@@ -222,7 +222,7 @@ Bất cứ khi nào một báo cáo hoặc nhà cung cấp đưa ra con số gâ
 1. **Xin file dự đoán thô (`predictions.jsonl`)** của cả Baseline và Candidate trên đúng tập test khóa SHA-256 để tự chạy lại chấm điểm bằng normalizer của mình.
 2. **Bắt buộc ghi song song** `WER tuyệt đối (pp)` và `Relative WERR (%)` trên từng lát cắt; cấm chỉ ghi một con số Relative.
 3. **Kiểm tra đủ tổng số câu (`N`)** khớp 100% với manifest gốc, xác nhận không có câu nào bị lọc bỏ với lý do "outlier".
-4. **Đo End-to-End** với VAD thực tế (cho Offline/Long-form) và với bộ điều nhịp thời gian thực + tải đa luồng (cho Streaming).
+4. **Đo End-to-End** với VAD thực tế (cho Offline/Long-form) và với bộ phát âm thanh đúng nhịp thời gian thực (real-time pacing) + tải đa luồng (cho Streaming).
 5. **Yêu cầu kết quả trên tập Hold-out** hoàn toàn tách biệt với tập Dev dùng để chọn checkpoint và tinh chỉnh tham số giải mã.
 :::
 

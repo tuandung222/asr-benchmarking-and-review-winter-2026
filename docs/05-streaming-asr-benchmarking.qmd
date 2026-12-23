@@ -36,15 +36,15 @@ flowchart LR
 
 ### 1. Đo Partial Flicker (Unstable Emission Rate)
 
-Giả sử chuỗi kết quả tạm thời (partials) phát ra qua các chunk liên tiếp là $P_1, P_2, \dots, P_T$. Ở mỗi bước chuyển từ $P_{t-1}$ sang $P_t$, mọi từ thuộc tiền tố $P_{t-1}$ bị thay đổi nội dung hoặc bị rút lại (retracted) đều được tính là một lần chỉnh sửa bất ổn (`unstable_edit`):
+Giả sử chuỗi kết quả tạm thời (partials) phát ra qua các chunk liên tiếp là $P_1, P_2, \dots, P_T$. Ở mỗi bước chuyển từ $P_{t-1}$ sang $P_t$, mọi từ thuộc tiền tố $P_{t-1}$ bị thay đổi nội dung hoặc bị xóa ngược / thu hồi (retracted) đều được tính là một lần chỉnh sửa bất ổn (`unstable_edit`):
 
 $$\text{UER} = \frac{\sum_{t=2}^{T} \text{UnstableEdits}(P_{t-1}, P_t)}{\sum_{t=2}^{T} |P_{t-1}|} \times 100\%$$
 
-Mô hình streaming dùng bộ giải mã đơn điệu theo chunk (causal RNN-T / Transducer) hoặc cơ chế khóa tiền tố **LocalAgreement** (Macháček et al., 2023) giúp hạn chế sửa ngược các từ đã phát ra, nên giữ `UER` thấp; ngược lại, cách tiếp cận sliding-window giải mã lại toàn bộ cửa sổ mà không khóa tiền tố sẽ phát sinh tỷ lệ sửa ngược cao hơn nhiều.
+Mô hình streaming dùng bộ giải mã tiến dần một chiều theo chunk (causal RNN-T / Transducer, ít quay lại sửa chữ cũ) hoặc cơ chế khóa tiền tố **LocalAgreement** (Macháček et al., 2023) giúp hạn chế sửa ngược các từ đã phát ra, nên giữ `UER` thấp; ngược lại, cách tiếp cận sliding-window giải mã lại toàn bộ cửa sổ mà không khóa tiền tố sẽ phát sinh tỷ lệ sửa ngược cao hơn nhiều.
 
 ### 2. Ngưỡng quá tải đa luồng (Multi-stream Concurrency Knee)
 
-Một server streaming ASR hiếm khi chỉ phục vụ 1 người dùng. Khi số luồng đồng thời $N$ (concurrent WebSocket/gRPC streams) tăng từ `1 -> 4 -> 8 -> 16`, độ trễ `chunk p95` tăng chậm ở giai đoạn đầu rồi **bẻ gập dựng đứng** ngay khi vượt qua điểm gối (concurrency knee) của CPU/GPU. Công suất phục vụ an toàn (**Max Safe Concurrency**) của một máy chủ được định nghĩa là giá trị $N$ lớn nhất thỏa mãn đồng thời:
+Một server streaming ASR hiếm khi chỉ phục vụ 1 người dùng. Khi số luồng đồng thời $N$ (concurrent WebSocket/gRPC streams) tăng từ `1 -> 4 -> 8 -> 16`, độ trễ `chunk p95` tăng chậm ở giai đoạn đầu rồi **tăng vọt dựng đứng** ngay khi vượt qua điểm gãy bão hòa (concurrency knee) của CPU/GPU. Công suất phục vụ an toàn (**Max Safe Concurrency**) của một máy chủ được định nghĩa là giá trị $N$ lớn nhất thỏa mãn đồng thời:
 
 $$\text{Chunk } p95(N) \le \text{Chunk Size}, \qquad \text{Chunk } p99(N) \le 1.15 \times \text{Chunk Size}$$
 

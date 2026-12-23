@@ -7,7 +7,7 @@ subtitle: "Xây dựng hệ quy chiếu đo lường công bằng, chống rò r
 
 Trong quy trình phát triển mô hình nhận dạng giọng nói (ASR), câu chuyện quen thuộc nhất trước mỗi đợt release là một bảng so sánh chỉ có đúng một hàng: "Mô hình mới giảm WER từ 9.4% xuống 8.2% trên tập test nội bộ". Nếu đội ngũ kỹ thuật hoặc người phê duyệt gật đầu dựa trên duy nhất con số này, hệ thống rất dễ gặp sự cố ngay sau khi đưa lên production:
 
-1. **Sai lệch bài toán (Offline vs Streaming):** Mô hình Offline nhìn được toàn bộ câu nói (full-context attention, có thể chạy hai pha với Language Model ngoài), còn mô hình Streaming bị ràng buộc bởi độ trễ nhân quả (causal attention, chunk 80-320 ms). Đem thước đo tốc độ của Offline (tổng giờ audio xử lý mỗi giây) áp sang Streaming sẽ bỏ sót hoàn toàn hiện tượng khựng chữ và nhấp nháy phụ đề.
+1. **Sai lệch bài toán (Offline vs Streaming):** Mô hình Offline nhìn được toàn bộ câu nói (full-context attention, có thể chạy hai pha với Language Model ngoài), còn mô hình Streaming chỉ được xử lý theo chiều thời gian tăng dần (causal attention, mỗi lần chỉ nhìn chunk 80-320 ms, không thấy phần câu chưa nói). Đem thước đo tốc độ của Offline (tổng giờ audio xử lý mỗi giây) áp sang Streaming sẽ bỏ sót hoàn toàn hiện tượng khựng chữ và nhấp nháy phụ đề.
 2. **Ảo giác trên khoảng lặng (Silence Hallucination):** Các mô hình Encoder-Decoder (như Whisper hoặc các biến thể Attention-based Encoder-Decoder) đôi khi sinh ra câu lặp vô nghĩa trên đoạn nhiễu nền hoặc khoảng lặng dài. Nếu tập test chỉ gồm các đoạn cắt sẵn sạch sẽ (pre-segmented clips), lỗi này không bao giờ lộ ra.
 3. **Rò rỉ dữ liệu (Test Leakage):** Trong dữ liệu speech thu thập từ tổng đài hoặc video cộng đồng, cùng một người nói (speaker), cùng một phiên hội thoại hoặc bản ghi âm chỉ khác mức nén codec có thể xuất hiện ở cả tập train lẫn tập test. Khi đó WER giảm mạnh chỉ vì mô hình học thuộc chất giọng hoặc ngữ cảnh.
 
@@ -22,7 +22,7 @@ Một harness benchmark đáng tin cậy phải khóa cứng toàn bộ khâu ti
 %%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#F8FAFC', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#CBD5E1', 'lineColor': '#475569', 'fontFamily': 'Inter, system-ui, sans-serif'}}}%%
 flowchart LR
     subgraph DATA["1. Tập đánh giá phân tầng (Frozen Test Suite)"]
-        S1["Clean Read / Studio<br/>(Baseline trần)"]:::data
+        S1["Clean Read / Studio<br/>(Chuẩn tham chiếu sạch)"]:::data
         S2["Spontaneous / Call Center<br/>(8 kHz - 16 kHz, nhiễu)"]:::data
         S3["Domain & OOV Entities<br/>(Tên riêng, thuốc, mã số)"]:::data
         S4["Long-form & Silence<br/>(30s - 10 phút, khoảng lặng)"]:::data
@@ -58,15 +58,15 @@ Hai bài toán này phục vụ các kịch bản sản phẩm khác nhau, do đ
 | **Kịch bản ứng dụng** | Hậu kỳ cuộc gọi tổng đài, phụ đề video, biên bản cuộc họp sau khi kết thúc | Live caption, trợ lý giọng nói, voicebot tổng đài tương tác trực tiếp |
 | **Ngữ cảnh đầu vào** | Toàn bộ utterance hoặc cửa sổ lớn 30s, có thể dùng 2-pass rescoring | Từng chunk 80-320 ms, giới hạn lookahead (right context) để giữ độ trễ thấp |
 | **Chỉ số tốc độ chính** | `RTFx` (Inverse RTF), tổng giờ audio/giờ GPU, chi phí trên 1.000 giờ audio | `First-Token Latency`, `Chunk Compute p95/p99`, `Endpoint Latency` |
-| **Rủi ro vận hành đặc thù** | OOM hoặc tăng thời gian $O(T^2)$ trên audio dài; lặp chữ ở khoảng lặng | Hàng đợi tích tụ (queue buildup) khi $p99 > \text{chunk\_ms}$; nhấp nháy chữ (Flicker) |
-| **Độ chính xác chấp nhận** | Yêu cầu WER/CER và Entity Recall tốt nhất có thể | Thường có WER cao hơn chế độ Offline cùng kiến trúc do giới hạn ngữ cảnh tương lai (right-context) |
+| **Rủi ro vận hành đặc thù** | OOM hoặc tăng thời gian $O(T^2)$ trên audio dài; lặp chữ ở khoảng lặng | Nghẽn hàng đợi xử lý (queue buildup) khi $p99 > \text{chunk\_ms}$; nhấp nháy chữ (Flicker) |
+| **Độ chính xác chấp nhận** | Yêu cầu WER/CER và Entity Recall tốt nhất có thể | Thường có WER cao hơn chế độ Offline cùng kiến trúc do giới hạn lượng âm thanh nhìn trước (lookahead / right-context) |
 
 ## Nguyên tắc thiết kế tập đánh giá phân tầng (Stratified Test Suite)
 
 Một tập test lớn nhưng phần lớn là giọng đọc báo trong phòng kín sẽ không phản ánh được chất lượng vận hành thực tế. Khi xây dựng hoặc thẩm định tập đánh giá ASR tiếng Việt, cần chia rõ ít nhất **5 lát cắt (slices)** và khóa cứng mã băm (SHA-256) của file manifest để mọi phiên bản mô hình đều đo trên cùng một dữ liệu (tỷ lệ phần trăm bên dưới là mức phân bổ gợi ý ban đầu, cần điều chỉnh theo lưu lượng thực tế của sản phẩm):
 
-1. **In-domain Clean (gợi ý 20-25%):** Giọng đọc rõ, ít nhiễu nền. Dùng để đo trần năng lực mô hình và phát hiện suy giảm cơ bản (regression).
-2. **Spontaneous & Conversational (gợi ý 25-30%):** Nói tự nhiên, ngập ngừng ("à", "ừm"), nói chen, tốc độ nói biến thiên. Đây là nhóm dễ phát sinh lỗi xóa từ (Deletion) và sai biên giới từ.
+1. **In-domain Clean (gợi ý 20-25%):** Giọng đọc rõ, ít nhiễu nền. Dùng để đo mức độ chính xác tốt nhất mô hình có thể đạt được (upper bound) và phát hiện suy giảm cơ bản (regression).
+2. **Spontaneous & Conversational (gợi ý 25-30%):** Nói tự nhiên, ngập ngừng ("à", "ừm"), nói chen, tốc độ nói biến thiên. Đây là nhóm dễ phát sinh lỗi xóa từ (Deletion) và tách/ghép sai ranh giới từ.
 3. **Accents & Dialects (gợi ý 15-20%):** Phân bổ cân bằng giọng Bắc, Trung, Nam (đặc biệt các cặp thanh điệu dễ nhầm như hỏi/ngã ở giọng Nam hoặc phụ âm đầu l/n, tr/ch, s/x).
 4. **Noisy / Far-field / Telephony 8 kHz (gợi ý 15-20%):** Nhiễu quán cà phê, tiếng xe cộ, nén G.711/AMR 8 kHz. Nhiều mô hình đạt WER thấp trên 16 kHz sạch nhưng suy giảm mạnh khi xuống băng thông điện thoại.
 5. **Stress Test: Long-form, Silence & Domain OOV (gợi ý 10-15%):** Đoạn im lặng hoàn toàn 10-30 giây (để đo tỷ lệ hallucination), audio dài 2-5 phút (để đo lỗi trôi timestamp và bộ nhớ), và danh sách thực thể quan trọng (tên thuốc, mã đơn hàng, tên riêng).

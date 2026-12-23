@@ -9,7 +9,7 @@ Khi một Speech Scientist hoàn thành chu kỳ huấn luyện mới (ví dụ:
 
 Mục tiêu của buổi review báo cáo **không phải** là bắt bẻ học thuật, mà là trả lời câu hỏi quản trị rủi ro: *"Nếu bấm nút deploy mô hình này vào ngày mai, có rủi ro ẩn nào làm tăng WER thực tế, sinh ảo giác, chậm hệ thống hoặc đội chi phí hạ tầng không?"*
 
-Một báo cáo dài vẫn có thể bỏ sót các lỗ hổng quan trọng nếu người đọc chỉ nhìn vào bảng tóm tắt ở trang đầu. Module này cung cấp **quy trình rà soát 15 phút (4 bước)** và **8 dấu hiệu cờ đỏ (Red Flags)** giúp phát hiện ngay các điểm thiếu minh bạch.
+Một báo cáo dài vẫn có thể bỏ sót các lỗ hổng quan trọng nếu người đọc chỉ nhìn vào bảng tóm tắt ở trang đầu. Module này cung cấp **quy trình rà soát 15 phút (4 bước)** và **8 dấu hiệu cảnh báo (Red Flags)** giúp phát hiện ngay các điểm thiếu minh bạch.
 
 ## Quy trình thẩm định báo cáo trong 15 phút
 
@@ -47,7 +47,7 @@ Dưới đây là 8 lỗi hay gặp nhất trong các báo cáo giải trình AS
 | **4** | Không có bảng **S / D / I** và không kiểm tra **Silence Hallucination** | Mô hình mới có thể giảm Deletion ở câu ngắn nhưng lại tự bịa chữ trên khoảng lặng | *"Tỷ lệ Insertion thay đổi thế nào? Khi đưa 10 phút âm thanh nhiễu nền không lời vào, mô hình sinh ra bao nhiêu từ?"* |
 | **5** | So sánh **Candidate có External LM / Beam=10** với **Baseline Greedy** | Đánh tráo lợi ích của mô hình âm học với chi phí giải mã và độ trễ cao hơn đáng kể | *"Nếu giữ nguyên cấu hình giải mã (cùng beam size và LM) thì bản thân checkpoint mới thắng Baseline bao nhiêu % WER?"* |
 | **6** | Báo cáo **Offline RTFx** chỉ đo `model.forward()` không kèm VAD & decode | Khi triển khai thật, CPU decode audio và VAD trở thành nút cổ chai, kéo giảm mạnh thông lượng End-to-End | *"Con số RTFx này là model-only hay End-to-End? Đo ở batch size mấy, peak VRAM bao nhiêu và có `cuda.synchronize()` chưa?"* |
-| **7** | Báo cáo **Streaming** chỉ ghi `RTF` trung bình, bỏ qua `p95/p99` và `Flicker` | Trải nghiệm thực tế bị giật chữ liên tục hoặc tích tụ hàng đợi khi nhiều người dùng cùng lúc | *"Chunk `p95/p99` ở tải 12 luồng đồng thời là bao nhiêu? Tỷ lệ Partial Flicker (UER) và First-Token Latency p95 là bao nhiêu?"* |
+| **7** | Báo cáo **Streaming** chỉ ghi `RTF` trung bình, bỏ qua `p95/p99` và `Flicker` | Trải nghiệm thực tế bị giật chữ liên tục hoặc nghẽn hàng đợi xử lý (queue buildup) khi nhiều người dùng cùng lúc | *"Chunk `p95/p99` ở tải 12 luồng đồng thời là bao nhiêu? Tỷ lệ Partial Flicker (UER) và First-Token Latency p95 là bao nhiêu?"* |
 | **8** | Không khai báo kiểm tra **rò rỉ tập test (Test Leakage)** sau khi thêm dữ liệu train mới | Thêm 2.000 giờ dữ liệu mới vô tình kéo trùng speaker hoặc bản ghi âm của tập test vào tập train | *"Đã chạy kiểm tra trùng `speaker_id`, audio fingerprint và 8-gram overlap giữa tập train mới và tập test chuẩn chưa?"* |
 
 ## Thực hành CPU: Chạy bộ kiểm toán tự động trên 3 bản báo cáo mẫu
