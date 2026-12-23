@@ -7,7 +7,7 @@ subtitle: "Lộ trình 7 module (~18 giờ đọc + thực hành CPU) về Offli
 
 | Module | Tên bài giảng | Thời lượng | Trọng tâm kỹ thuật & Dẫn chứng | Thực hành CPU |
 | --- | --- | ---: | --- | --- |
-| **01** | [Kiến trúc một bộ Benchmark ASR chuẩn](docs/01-benchmark-architecture.qmd) | ~2.0 h | Tách Quality vs System, 6 lát cắt tập test (clean, noisy, far-field, domain entities, long-form, silence), ngăn test leakage | Thiết kế ma trận phân tầng test set |
+| **01** | [Kiến trúc một bộ Benchmark ASR chuẩn](docs/01-benchmark-architecture.qmd) | ~2.0 h | Tách Quality vs System, 5 lát cắt tập test (clean, spontaneous, dialects, noisy/8 kHz, long-form/silence/OOV), ngăn test leakage | Thiết kế ma trận phân tầng test set |
 | **02** | [Thước đo chất lượng & Bẫy chuẩn hóa văn bản](docs/02-accuracy-metrics-and-normalization.qmd) | ~2.5 h | `WER`, `CER`, `MER`, `WIL` (Morris et al., 2004), phân rã `S/D/I`, `Entity Recall`, bẫy Unicode NFD/NFC & TN | Chạy alignment `S/D/I` & so sánh NFC/NFD |
 | **03** | [Kiểm định thống kê cho ASR](docs/03-statistical-significance-asr.qmd) | ~2.5 h | **MAPSSWE** (Gillick & Cox, ICASSP 1989), **Paired Bootstrap Resampling** (Bisani & Ney, ICASSP 2004), cỡ mẫu tối thiểu | Chạy thật MAPSSWE + Bootstrap 2,000 lần |
 | **04** | [Benchmarking Offline (Non-streaming) ASR](docs/04-offline-asr-benchmarking.qmd) | ~3.0 h | `RTF`, `RTFx` (Open ASR Leaderboard), batch throughput scaling, long-form quadratic vs chunked, đường cong Pareto | Mô phỏng batch scaling, long-form & Pareto |

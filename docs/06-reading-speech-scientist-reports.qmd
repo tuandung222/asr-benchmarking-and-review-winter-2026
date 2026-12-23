@@ -9,7 +9,7 @@ Khi một Speech Scientist hoàn thành chu kỳ huấn luyện mới (ví dụ:
 
 Mục tiêu của buổi review báo cáo **không phải** là bắt bẻ học thuật, mà là trả lời câu hỏi quản trị rủi ro: *"Nếu bấm nút deploy mô hình này vào ngày mai, có rủi ro ẩn nào làm tăng WER thực tế, sinh ảo giác, chậm hệ thống hoặc đội chi phí hạ tầng không?"*
 
-Thực tế cho thấy, một báo cáo dài 15 trang vẫn có thể che giấu các lỗ hổng nghiêm trọng nếu người đọc chỉ nhìn vào bảng tóm tắt ở trang đầu. Module này trang bị cho bạn **quy trình rà soát 15 phút (4 bước)** và **8 cờ đỏ (Red Flags)** giúp phát hiện ngay mọi điểm thiếu minh bạch.
+Một báo cáo dài vẫn có thể bỏ sót các lỗ hổng quan trọng nếu người đọc chỉ nhìn vào bảng tóm tắt ở trang đầu. Module này cung cấp **quy trình rà soát 15 phút (4 bước)** và **8 dấu hiệu cờ đỏ (Red Flags)** giúp phát hiện ngay các điểm thiếu minh bạch.
 
 ## Quy trình thẩm định báo cáo trong 15 phút
 
@@ -42,17 +42,17 @@ Dưới đây là 8 lỗi hay gặp nhất trong các báo cáo giải trình AS
 | # | Dấu hiệu Cờ Đỏ trong báo cáo | Bản chất rủi ro ẩn giấu | Câu hỏi phản biện trực diện cần đặt ra |
 |---|---|---|---|
 | **1** | Chỉ báo cáo **1 con số WER trung bình** cho toàn bộ tập test | Tập test bị lệch về giọng đọc sạch; lát cắt nhiễu 8 kHz hoặc giọng miền Trung/Nam có thể đã tệ đi mạnh | *"Cho tôi xem bảng WER/CER tách theo từng lát cắt: Clean, Spontaneous, Dialects, 8kHz Noisy và Silence."* |
-| **2** | Khoác áo **"giảm 0.5% WER"** nhưng **không có `p-value` hay 95% CI** | Mức giảm nằm gọn trong sai số ngẫu nhiên của tập test nhỏ | *"Tập test này có bao nhiêu câu và bao nhiêu từ? Chạy MAPSSWE và Paired Bootstrap 95% CI thì `p-value` bằng bao nhiêu?"* |
-| **3** | Baseline và Candidate chạy **khác Text Normalizer** hoặc khác bản ghép dấu | Điểm WER giảm giả tạo 1-2% do quy tắc xử lý số, dấu câu hoặc Unicode NFC/NFD | *"Cả Baseline và Candidate có chạy qua cùng đúng 1 commit code của hàm chuẩn hóa văn bản và ép chuẩn Unicode NFC không?"* |
+| **2** | Báo cáo **"giảm 0.5% WER"** nhưng **không có `p-value` hay 95% CI** | Mức giảm có thể nằm gọn trong sai số ngẫu nhiên của tập test nhỏ | *"Tập test này có bao nhiêu câu và bao nhiêu từ? Chạy MAPSSWE và Paired Bootstrap 95% CI thì `p-value` bằng bao nhiêu?"* |
+| **3** | Baseline và Candidate chạy **khác Text Normalizer** hoặc khác bản ghép dấu | Điểm WER bị lệch giả tạo do quy tắc xử lý số, dấu câu hoặc Unicode NFC/NFD (Gandhi et al., 2022) | *"Cả Baseline và Candidate có chạy qua cùng đúng 1 commit code của hàm chuẩn hóa văn bản và ép chuẩn Unicode NFC không?"* |
 | **4** | Không có bảng **S / D / I** và không kiểm tra **Silence Hallucination** | Mô hình mới có thể giảm Deletion ở câu ngắn nhưng lại tự bịa chữ trên khoảng lặng | *"Tỷ lệ Insertion thay đổi thế nào? Khi đưa 10 phút âm thanh nhiễu nền không lời vào, mô hình sinh ra bao nhiêu từ?"* |
-| **5** | So sánh **Candidate có External LM / Beam=10** với **Baseline Greedy** | Đánh tráo lợi ích của mô hình âm học với chi phí giải mã nặng hơn gấp 5 lần | *"Nếu giữ nguyên cấu hình giải mã (cùng beam size và LM) thì bản thân checkpoint mới thắng Baseline bao nhiêu % WER?"* |
-| **6** | Báo cáo **Offline RTFx** chỉ đo `model.forward()` không kèm VAD & decode | Khi triển khai thật, CPU decode audio và VAD trở thành nút cổ chai, làm tốc độ tụt một nửa | *"Con số RTFx này là model-only hay End-to-End? Đo ở batch size mấy, peak VRAM bao nhiêu và có `cuda.synchronize()` chưa?"* |
+| **5** | So sánh **Candidate có External LM / Beam=10** với **Baseline Greedy** | Đánh tráo lợi ích của mô hình âm học với chi phí giải mã và độ trễ cao hơn đáng kể | *"Nếu giữ nguyên cấu hình giải mã (cùng beam size và LM) thì bản thân checkpoint mới thắng Baseline bao nhiêu % WER?"* |
+| **6** | Báo cáo **Offline RTFx** chỉ đo `model.forward()` không kèm VAD & decode | Khi triển khai thật, CPU decode audio và VAD trở thành nút cổ chai, kéo giảm mạnh thông lượng End-to-End | *"Con số RTFx này là model-only hay End-to-End? Đo ở batch size mấy, peak VRAM bao nhiêu và có `cuda.synchronize()` chưa?"* |
 | **7** | Báo cáo **Streaming** chỉ ghi `RTF` trung bình, bỏ qua `p95/p99` và `Flicker` | Trải nghiệm thực tế bị giật chữ liên tục hoặc tích tụ hàng đợi khi nhiều người dùng cùng lúc | *"Chunk `p95/p99` ở tải 12 luồng đồng thời là bao nhiêu? Tỷ lệ Partial Flicker (UER) và First-Token Latency p95 là bao nhiêu?"* |
 | **8** | Không khai báo kiểm tra **rò rỉ tập test (Test Leakage)** sau khi thêm dữ liệu train mới | Thêm 2.000 giờ dữ liệu mới vô tình kéo trùng speaker hoặc bản ghi âm của tập test vào tập train | *"Đã chạy kiểm tra trùng `speaker_id`, audio fingerprint và 8-gram overlap giữa tập train mới và tập test chuẩn chưa?"* |
 
 ## Thực hành CPU: Chạy bộ kiểm toán tự động trên 3 bản báo cáo mẫu
 
-Module `asr_bench.report_review` cài đặt sẵn 3 hồ sơ báo cáo giải trình điển hình (`SAMPLE_SCIENTIST_REPORTS`) đại diện cho 3 tình huống thực tế: **Case A (APPROVE)**, **Case B (REJECT - báo cáo làm đẹp số)** và **Case C (REVISE - đẹp WER nhưng vượt ngân sách latency & flicker)**.
+Module `asr_bench.report_review` cài đặt sẵn **3 kịch bản báo cáo mô phỏng tổng hợp** (`SAMPLE_SCIENTIST_REPORTS`) để thực hành bộ tiêu chí kiểm toán: **Case A (APPROVE)**, **Case B (REJECT - báo cáo thiếu kiểm định và chuẩn hóa không đồng nhất)** và **Case C (REVISE - đẹp WER nhưng vượt ngân sách latency & flicker)**.
 
 ```{python}
 from asr_bench.report_review import SAMPLE_SCIENTIST_REPORTS, audit_scientist_report
@@ -182,7 +182,7 @@ Khi thấy một mô hình có số lượng tham số lớn hoặc tên tuổi 
 :::
 
 ::: {.callout-tip}
-### Cheat Sheet: 3 câu hỏi "chốt hạ" trong mọi cuộc họp review mô hình ASR
+### Cheat Sheet: 3 câu hỏi kiểm chứng nhanh trong mọi cuộc họp review mô hình ASR
 1. *"Nếu chỉ tính trên lát cắt khó nhất của khách hàng hiện tại (8 kHz / nhiễu / giọng vùng miền) và giữ đúng bộ chuẩn hóa NFC, mức giảm WER còn bao nhiêu và 95% CI có vượt qua 0 không?"*
 2. *"Trên 10 phút khoảng lặng hoặc nhiễu nền không có tiếng người, mô hình có sinh ra chữ ảo giác nào không?"*
 3. *"Ở mức tải production cao điểm, chi phí trên 1.000 giờ audio (Offline) hoặc `chunk p95` và `Flicker` (Streaming) thay đổi ra sao so với Baseline?"*

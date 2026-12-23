@@ -30,6 +30,11 @@ _BANNED_PHRASES = [
     "không thể phủ nhận",
     "bí quyết",
     "Bí quyết",
+    "Quy tắc vàng",
+    "quy tắc vàng",
+    "Khoác áo",
+    "khoác áo",
+    "chốt hạ",
 ]
 
 

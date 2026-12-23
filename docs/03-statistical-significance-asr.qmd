@@ -5,7 +5,7 @@ subtitle: "Phân biệt cải thiện thực sự với nhiễu ngẫu nhiên tr
 
 ## Giảm 0.4% WER có ý nghĩa gì nếu tập test chỉ có 400 câu?
 
-Một sai lầm kinh điển trong đánh giá ASR là coi mọi mức giảm WER dương (ví dụ từ 9.4% xuống 9.0%) đều là chiến thắng. Thực tế, mỗi tập test chỉ là một mẫu hữu hạn rút ra từ phân phối giọng nói thực tế. Nếu tập test chỉ có vài trăm câu, việc thay đổi một hạt giống ngẫu nhiên (random seed) hoặc chọn khác đi 15 câu khó cũng có thể làm WER dao động $\pm 0.5$ điểm phần trăm.
+Một sai lầm phổ biến trong đánh giá ASR là coi mọi mức giảm WER dương (ví dụ từ 9.4% xuống 9.0%) đều là cải thiện thực sự. Thực tế, mỗi tập test chỉ là một mẫu hữu hạn rút ra từ phân phối giọng nói thực tế. Nếu tập test nhỏ, sai số chuẩn của ước lượng WER có thể lớn hơn chính mức chênh lệch giữa hai mô hình.
 
 Khi hai hệ thống ASR ($A$ = Baseline, $B$ = Candidate) cùng chạy trên **đúng một tập utterance**, sai số của chúng có tương quan mạnh (câu nào ồn thì cả $A$ lẫn $B$ đều dễ sai). Vì vậy, ta **không** dùng kiểm định độc lập (two-sample independent t-test), mà phải dùng **kiểm định ghép cặp (paired test)** trên từng câu. Trong cộng đồng nghiên cứu ASR, có hai phương pháp chuẩn mực được công nhận rộng rãi nhất:
 
@@ -53,11 +53,16 @@ flowchart LR
 
 ## Kích thước tập test cần bao nhiêu câu để phát hiện cải thiện nhỏ?
 
-Trước khi đánh giá một cải tiến nhỏ (ví dụ giảm 0.3% WER tuyệt đối), cần ước lượng lực kiểm định (statistical power). Công thức thực nghiệm nhanh cho thấy số lượng từ cần thiết tỷ lệ nghịch với bình phương mức cải thiện $\Delta^2$:
+Trước khi đánh giá một cải tiến nhỏ (ví dụ giảm 0.4 điểm phần trăm WER tuyệt đối), cần ước lượng lực kiểm định (statistical power). Theo công thức cỡ mẫu chuẩn cho kiểm định ghép cặp hai phía ($\alpha = 0.05$, $\text{power} = 80\%$), số câu cần thiết tỷ lệ nghịch với bình phương mức cải thiện $\Delta^2$:
 
-- Để phát hiện mức giảm **1.0 pp WER** ở ngưỡng WER ~10% với độ tin cậy 95%: thường cần khoảng **300 - 500 câu** (~4.000 - 6.000 từ).
-- Để phát hiện mức giảm **0.3 pp WER**: cần cỡ mẫu lớn gấp $(1.0 / 0.3)^2 \approx 11$ lần, tức khoảng **3.500 - 5.500 câu**!
-- Nếu tập test chỉ có 200 câu mà báo cáo khoe giảm 0.25% WER, gần như chắc chắn khoảng tin cậy 95% sẽ vắt ngang qua số 0.
+$$K \propto \left(\frac{\sigma_d}{\Delta}\right)^2$$
+
+Vì tỷ lệ theo $1/\Delta^2$, muốn phát hiện mức cải thiện nhỏ hơn 2 lần thì cần cỡ tập test lớn gấp **4 lần**; muốn phát hiện mức cải thiện nhỏ hơn 3 lần thì cần cỡ tập test lớn gấp **9 lần**. Trong thực nghiệm mô phỏng Monte Carlo ở biểu đồ bên dưới (với câu dài 10-20 từ, WER nền ~10.5% và tương quan lỗi ghép cặp giữa hai hệ thống):
+- Mức giảm **~1.5 pp** đạt Power > 80% chỉ từ khoảng **200-250 câu**.
+- Mức giảm **~0.8 pp** cần khoảng **750-1.000 câu** để đạt Power > 80%.
+- Mức giảm **~0.4 pp** ngay cả ở **2.000 câu** vẫn chưa đạt ngưỡng Power 80%.
+
+Nếu một báo cáo chỉ chạy trên 100-200 câu mà tuyên bố thắng ở mức 0.3-0.4 pp WER, xác suất đó chỉ là nhiễu mẫu là rất cao.
 
 ## Thực hành CPU: So sánh hai kịch bản báo cáo bằng MAPSSWE & Paired Bootstrap
 
@@ -212,5 +217,5 @@ Nếu một nhóm thử nghiệm 15 cấu hình giải mã (beam size, LM weight
 ## Tài liệu tham khảo
 
 - Gillick, L., & Cox, S. J. (1989). *Some statistical issues in the comparison of speech recognition algorithms*. Proc. IEEE ICASSP 1989, Vol. 1, pp. 532-535.
-- Bisani, M., & Ney, H. (2004). *Bootstrap estimates for confidence intervals in ASR performance evaluation*. Proc. IEEE ICASSP 2004, Vol. 1, pp. I-409.
+- Bisani, M., & Ney, H. (2004). *Bootstrap estimates for confidence intervals in ASR performance evaluation*. Proc. IEEE ICASSP 2004, Vol. 1, pp. I-409-I-412.
 - NIST SCTK `sc_stats` Statistical Significance Tests Documentation: [https://github.com/usnistgov/SCTK](https://github.com/usnistgov/SCTK)

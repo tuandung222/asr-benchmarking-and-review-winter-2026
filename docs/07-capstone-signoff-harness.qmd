@@ -7,7 +7,7 @@ subtitle: "Tổng hợp toàn bộ hệ thống đo lường Offline, Streaming,
 
 Ở 6 module trước, chúng ta đã tách rời từng mảnh ghép: phân tầng tập test, chuẩn hóa Unicode NFC và tính WER/CER/MER/WIL, kiểm định MAPSSWE & Paired Bootstrap, đo thông lượng Offline (`RTFx`, Pareto), đo độ trễ Streaming (`First-Token`, `p95/p99`, `Flicker`) và kiểm toán báo cáo giải trình.
 
-Nếu toàn bộ các bước trên vẫn chạy bằng tay trên notebook rời rạc, sớm muộn một đợt release gấp sẽ bỏ sót bước kiểm tra khoảng lặng hoặc quên chạy bootstrap CI. Giải pháp kỹ thuật bền vững là đóng gói toàn bộ thành một **Automated Sign-off Gate** chạy ngay trong CI/CD hoặc trước khi mở luồng Canary:
+Nếu toàn bộ các bước trên vẫn chạy bằng tay trên notebook rời rạc, các đợt release gấp rất dễ bỏ sót bước kiểm tra khoảng lặng hoặc quên chạy bootstrap CI. Cách làm tin cậy là đóng gói toàn bộ thành một **Automated Sign-off Gate** chạy ngay trong CI/CD hoặc trước khi mở luồng Canary:
 
 - **Đầu vào:** Tập câu tham chiếu + dự đoán của Baseline và Candidate (khóa SHA-256), log đo thời gian Offline/Streaming, và cấu hình ngưỡng SLA.
 - **Đầu ra:** Một tệp báo cáo có thể tái lập 100% (`reports/latest-benchmark-review.qmd`) cùng mã thoát `exit code = 0` (`PASS`) hoặc `exit code = 1` (`FAIL`). Chỉ cần **1 điều kiện bắt buộc trượt**, cổng lập tức chặn phát hành (**Fail-Closed**).
@@ -77,7 +77,7 @@ for a in report["audits"]:
 
 ```{python}
 #| code-fold: true
-#| fig-cap: "Bên trái: Mức độ an toàn so với ngưỡng SLA của 5 chỉ số vận hành cốt lõi. Bên phải: Khoảng tin cậy 95% của hiệu WER và mức cải thiện mục tiêu."
+#| fig-cap: "Bên trái: Mức tiêu thụ ngân sách SLA tính trực tiếp từ kết quả Gate. Bên phải: Forest Plot minh họa cấu trúc CI 95% của toàn tập (tính từ Gate) cùng 4 lát cắt mẫu."
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -239,4 +239,4 @@ Ngay cả khi toàn bộ 6/6 điều kiện của Sign-off Gate đều `PASS`, t
 
 - Google SRE Book: *Canarying Releases & Automated Rollback*. [https://sre.google/workbook/canarying-releases/](https://sre.google/workbook/canarying-releases/)
 - Sculley, D., et al. (2015). *Hidden Technical Debt in Machine Learning Systems*. NeurIPS 2015.
-- NIST SCTK & Paired Bootstrap Evaluation Standards: Gillick & Cox (1989); Bisani & Ney (2004); Morris et al. (2004).
+- NIST SCTK & Paired Bootstrap Evaluation Standards: Gillick & Cox (ICASSP 1989, pp. 532-535); Bisani & Ney (ICASSP 2004, pp. I-409-I-412); Morris et al. (Interspeech 2004, pp. 2765-2768).

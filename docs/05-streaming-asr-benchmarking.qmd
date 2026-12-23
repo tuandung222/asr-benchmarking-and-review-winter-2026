@@ -40,7 +40,7 @@ Giả sử chuỗi kết quả tạm thời (partials) phát ra qua các chunk l
 
 $$\text{UER} = \frac{\sum_{t=2}^{T} \text{UnstableEdits}(P_{t-1}, P_t)}{\sum_{t=2}^{T} |P_{t-1}|} \times 100\%$$
 
-Mô hình streaming có cơ chế **local agreement** hoặc **chunk-level monotonic RNN-T / Transducer** thường đạt `UER < 5%`, trong khi các mô hình chạy lại sliding-window decoder (như Whisper streaming không khóa prefix) dễ đạt `UER = 15% - 30%`.
+Mô hình streaming dùng bộ giải mã đơn điệu theo chunk (causal RNN-T / Transducer) hoặc cơ chế khóa tiền tố **LocalAgreement** (Macháček et al., 2023) giúp hạn chế sửa ngược các từ đã phát ra, nên giữ `UER` thấp; ngược lại, cách tiếp cận sliding-window giải mã lại toàn bộ cửa sổ mà không khóa tiền tố sẽ phát sinh tỷ lệ sửa ngược cao hơn nhiều.
 
 ### 2. Ngưỡng quá tải đa luồng (Multi-stream Concurrency Knee)
 
@@ -48,9 +48,9 @@ Một server streaming ASR hiếm khi chỉ phục vụ 1 người dùng. Khi s�
 
 $$\text{Chunk } p95(N) \le \text{Chunk Size}, \qquad \text{Chunk } p99(N) \le 1.15 \times \text{Chunk Size}$$
 
-## Thực hành CPU: Đo Latency Profile, Partial Flicker và Concurrency Knee
+## Thực hành CPU: Mô phỏng Latency Profile, Partial Flicker và Concurrency Knee
 
-Đoạn mã dưới đây chạy 3 hàm chuẩn trong `asr_bench.streaming_bench` để kiểm chứng toàn bộ hồ sơ Streaming trên CPU.
+Đoạn mã dưới đây chạy 3 hàm chuẩn trong `asr_bench.streaming_bench` (sử dụng mô hình phân phối nhiễu Gamma cho latency và mô hình hàng đợi cho concurrency) để kiểm chứng cách tính toàn bộ hồ sơ Streaming ngay trên CPU.
 
 ```{python}
 from asr_bench.streaming_bench import (
@@ -178,17 +178,18 @@ plt.show()
 ```
 
 ::: {.callout-warning}
-### Cạm bẫy kinh điển: Benchmark Streaming bằng vòng lặp đọc file WAV tối đa tốc độ
+### Cạm bẫy thường gặp: Benchmark Streaming bằng vòng lặp đọc file WAV tối đa tốc độ
 Nhiều lập trình viên benchmark streaming bằng cách cắt file WAV thành các chunk 160 ms rồi chạy vòng `for` đẩy liên tiếp vào mô hình mà **không có bộ điều nhịp thời gian thực (real-time pacing)**. Cách đo này biến bài toán Streaming thành Offline batch-1, hoàn toàn không phát hiện được hiện tượng tụt pha, tranh chấp CPU/cache giữa các phiên đồng thời hay độ trễ chờ mạng/buffer. Harness Streaming chuẩn phải phát audio theo đúng nhịp đồng hồ thực (hoặc mô phỏng arrival timestamps chính xác).
 :::
 
 ::: {.callout-tip}
-### Cheat Sheet: Ngưỡng SLA thực tế cho Streaming ASR tiếng Việt
-- **First-Token Latency (p95):** `<= 300 ms` cho voicebot hội thoại tự nhiên; `<= 500 ms` cho live caption.
-- **Chunk Compute `p95`:** Bắt buộc `< 0.75 * chunk_ms` ở mức tải cực đại (để lại biên an toàn 25% cho OS jitter).
-- **Endpoint Latency:** `500 - 800 ms` tùy nhịp nói (nên kết hợp Semantic Endpointing để không cắt giữa câu).
-- **Partial Flicker (UER):** `<= 8.0%` (lý tưởng `<= 4.0%`).
-- **Max Safe Concurrency:** Ghi rõ số luồng đồng thời tối đa trên 1 CPU/GPU node trước khi `p95` vượt `chunk_ms`.
+### Cheat Sheet: Ngưỡng SLA tham khảo gợi ý cho Streaming ASR
+*(Các ngưỡng dưới đây là cấu hình tham khảo kỹ thuật phổ biến; đội ngũ cần hiệu chỉnh theo yêu cầu sản phẩm cụ thể.)*
+- **First-Token Latency (p95):** mục tiêu `<= 300 ms` cho voicebot hội thoại tự nhiên; `<= 500 ms` cho live caption.
+- **Chunk Compute `p95`:** giữ `< 0.75 * chunk_ms` ở mức tải cực đại (chừa biên an toàn 25% cho OS jitter).
+- **Endpoint Latency:** thường đặt `500 - 800 ms` tùy nhịp nói (nên kết hợp Semantic Endpointing để tránh cắt giữa câu).
+- **Partial Flicker (UER):** mục tiêu `<= 8.0%` (tốt nhất `<= 4.0%`).
+- **Max Safe Concurrency:** ghi rõ số luồng đồng thời tối đa trên 1 CPU/GPU node trước khi `p95` vượt `chunk_ms`.
 :::
 
 ## Bài tập tự kiểm tra

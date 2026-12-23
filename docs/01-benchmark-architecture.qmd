@@ -58,18 +58,18 @@ Hai bài toán này phục vụ các kịch bản sản phẩm khác nhau, do đ
 | **Kịch bản ứng dụng** | Hậu kỳ cuộc gọi tổng đài, phụ đề video, biên bản cuộc họp sau khi kết thúc | Live caption, trợ lý giọng nói, voicebot tổng đài tương tác trực tiếp |
 | **Ngữ cảnh đầu vào** | Toàn bộ utterance hoặc cửa sổ lớn 30s, có thể dùng 2-pass rescoring | Từng chunk 80-320 ms, giới hạn lookahead (right context) để giữ độ trễ thấp |
 | **Chỉ số tốc độ chính** | `RTFx` (Inverse RTF), tổng giờ audio/giờ GPU, chi phí trên 1.000 giờ audio | `First-Token Latency`, `Chunk Compute p95/p99`, `Endpoint Latency` |
-| **Rủi ro vận hành đặc thù** | OOM hoặc bùng nổ thời gian $O(T^2)$ trên audio dài; lặp chữ ở khoảng lặng | Hàng đợi tích tụ (queue buildup) khi $p99 > \text{chunk\_ms}$; nhấp nháy chữ (Flicker) |
-| **Độ chính xác chấp nhận** | Yêu cầu WER/CER và Entity Recall tốt nhất có thể | Chấp nhận WER cao hơn Offline 0.5-2.0 điểm phần trăm để đổi lấy độ trễ thấp |
+| **Rủi ro vận hành đặc thù** | OOM hoặc tăng thời gian $O(T^2)$ trên audio dài; lặp chữ ở khoảng lặng | Hàng đợi tích tụ (queue buildup) khi $p99 > \text{chunk\_ms}$; nhấp nháy chữ (Flicker) |
+| **Độ chính xác chấp nhận** | Yêu cầu WER/CER và Entity Recall tốt nhất có thể | Thường có WER cao hơn chế độ Offline cùng kiến trúc do giới hạn ngữ cảnh tương lai (right-context) |
 
 ## Nguyên tắc thiết kế tập đánh giá phân tầng (Stratified Test Suite)
 
-Một tập test 5.000 câu nhưng 90% đến từ bản thu âm đọc báo trong phòng kín sẽ cho cảm giác an toàn giả tạo. Khi xây dựng hoặc thẩm định tập đánh giá ASR tiếng Việt, cần chia rõ ít nhất 5 lát cắt (slices) và khóa cứng mã băm (SHA-256) của file manifest để mọi phiên bản mô hình đều đo trên cùng một dữ liệu:
+Một tập test lớn nhưng phần lớn là giọng đọc báo trong phòng kín sẽ không phản ánh được chất lượng vận hành thực tế. Khi xây dựng hoặc thẩm định tập đánh giá ASR tiếng Việt, cần chia rõ ít nhất **5 lát cắt (slices)** và khóa cứng mã băm (SHA-256) của file manifest để mọi phiên bản mô hình đều đo trên cùng một dữ liệu (tỷ lệ phần trăm bên dưới là mức phân bổ gợi ý ban đầu, cần điều chỉnh theo lưu lượng thực tế của sản phẩm):
 
-1. **In-domain Clean (20-25%):** Giọng đọc rõ, SNR > 20 dB. Dùng để đo trần năng lực mô hình và phát hiện suy giảm cơ bản (regression).
-2. **Spontaneous & Conversational (25-30%):** Nói tự nhiên, ngập ngừng ("à", "ừm"), nói chen, tốc độ nói biến thiên. Đây là nơi mô hình dễ phát sinh lỗi xóa từ (Deletion) và sai biên giới từ.
-3. **Accents & Dialects (15-20%):** Phân bổ cân bằng giọng Bắc, Trung, Nam (đặc biệt các cặp thanh điệu dễ nhầm như hỏi/ngã ở giọng Nam hoặc phụ âm đầu l/n, tr/ch, s/x).
-4. **Noisy / Far-field / Telephony 8 kHz (15-20%):** Nhiễu quán cà phê, tiếng xe cộ, nén G.711/AMR 8 kHz. Rất nhiều mô hình tốt trên 16 kHz sạch nhưng tăng WER gấp đôi khi xuống băng thông điện thoại.
-5. **Stress Test (Long-form, Silence & Domain OOV) (10-15%):** Đoạn im lặng hoàn toàn 10-30 giây (để đo tỷ lệ hallucination), audio dài 2-5 phút (để đo lỗi trôi timestamp và bộ nhớ), và danh sách thực thể quan trọng (tên thuốc, mã đơn hàng, tên riêng).
+1. **In-domain Clean (gợi ý 20-25%):** Giọng đọc rõ, ít nhiễu nền. Dùng để đo trần năng lực mô hình và phát hiện suy giảm cơ bản (regression).
+2. **Spontaneous & Conversational (gợi ý 25-30%):** Nói tự nhiên, ngập ngừng ("à", "ừm"), nói chen, tốc độ nói biến thiên. Đây là nhóm dễ phát sinh lỗi xóa từ (Deletion) và sai biên giới từ.
+3. **Accents & Dialects (gợi ý 15-20%):** Phân bổ cân bằng giọng Bắc, Trung, Nam (đặc biệt các cặp thanh điệu dễ nhầm như hỏi/ngã ở giọng Nam hoặc phụ âm đầu l/n, tr/ch, s/x).
+4. **Noisy / Far-field / Telephony 8 kHz (gợi ý 15-20%):** Nhiễu quán cà phê, tiếng xe cộ, nén G.711/AMR 8 kHz. Nhiều mô hình đạt WER thấp trên 16 kHz sạch nhưng suy giảm mạnh khi xuống băng thông điện thoại.
+5. **Stress Test: Long-form, Silence & Domain OOV (gợi ý 10-15%):** Đoạn im lặng hoàn toàn 10-30 giây (để đo tỷ lệ hallucination), audio dài 2-5 phút (để đo lỗi trôi timestamp và bộ nhớ), và danh sách thực thể quan trọng (tên thuốc, mã đơn hàng, tên riêng).
 
 ### Kiểm soát rò rỉ dữ liệu (Anti-Leakage Protocol)
 
@@ -81,7 +81,7 @@ Trước khi công nhận bất kỳ kết quả benchmark nào, kỹ sư cần 
 
 ## Thực hành CPU: Phân tích sai lệch giữa điểm tổng (Macro Average) và lát cắt (Slice Breakdown)
 
-Đoạn mã dưới đây mô phỏng một tình huống rất hay gặp khi review báo cáo: mô hình Candidate có WER tổng thấp hơn Baseline 1.2 điểm phần trăm, nhưng khi tách theo 5 lát cắt dữ liệu thì lộ rõ sự suy giảm nặng ở lát cắt nhiễu 8 kHz và khoảng lặng.
+Đoạn mã dưới đây dùng một **kịch bản số liệu mô phỏng** (synthetic scenario) để minh họa nghịch lý tổng hợp (Simpson's paradox) khi review báo cáo: mô hình Candidate có WER tổng thấp hơn Baseline 0.33 điểm phần trăm, nhưng khi tách theo 5 lát cắt thì lộ rõ sự suy giảm ở lát cắt nhiễu 8 kHz và khoảng lặng.
 
 ```{python}
 from asr_bench.metrics import compute_asr_metrics
@@ -239,7 +239,7 @@ plt.show()
 ### Cạm bẫy thường gặp trên production: "Tập test quá sạch và quá ngắn"
 Nhiều đội ngũ đánh giá mô hình ASR trên bộ dữ liệu cắt sẵn từng câu dài 3-7 giây bằng VAD chuẩn từ trước. Cách đo này che giấu hai lỗi nghiêm trọng nhất khi chạy thực tế:
 1. **Lỗi ghép biên VAD (Boundary truncation):** VAD thực tế có thể cắt mất 100-200 ms âm đầu hoặc đuôi câu.
-2. **Ảo giác lặp chữ trên đoạn im lặng:** Trên tập cắt sẵn không có đoạn im lặng dài > 5 giây, nên tỷ lệ chèn từ (`Ins%`) nhìn rất đẹp cho đến ngày khách hàng bật mic nhưng chưa nói gì.
+2. **Ảo giác lặp chữ trên đoạn im lặng:** Trên tập cắt sẵn không có đoạn im lặng dài > 5 giây, nên tỷ lệ chèn từ (`Ins%`) không phản ánh được rủi ro khi người dùng bật mic nhưng chưa nói.
 :::
 
 ::: {.callout-tip}

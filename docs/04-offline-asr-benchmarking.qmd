@@ -9,7 +9,7 @@ Khác với Streaming (ưu tiên độ trễ từng mili-giây cho người đan
 
 Trong bài toán Offline, hai câu hỏi lớn nhất của kỹ sư vận hành và quản lý sản phẩm là:
 1. **Một GPU server (hoặc CPU node) xử lý được bao nhiêu giờ audio trong 1 giờ chạy máy?** (Quyết định trực tiếp chi phí cloud trên mỗi 1.000 giờ audio).
-2. **Khi đưa file dài 5-30 phút hoặc tăng batch size để ép tốc độ, chất lượng WER và bộ nhớ VRAM có bị sụp đổ không?**
+2. **Khi đưa file dài 5-30 phút hoặc tăng batch size để ép tốc độ, chất lượng WER và bộ nhớ VRAM có bị suy giảm hay vượt ngưỡng không?**
 
 ### Định nghĩa chuẩn: RTF, RTFx và Tail Latency theo từng clip
 
@@ -18,7 +18,7 @@ Với một tập gồm $M$ đoạn audio có độ dài lần lượt là $D_1,
 $$\text{RTF} = \frac{\sum_{i=1}^{M} T_i}{\sum_{i=1}^{M} D_i}, \qquad \text{RTFx} = \frac{1}{\text{RTF}} = \frac{\sum_{i=1}^{M} D_i}{\sum_{i=1}^{M} T_i}$$
 
 - **`RTF < 1.0`** nghĩa là xử lý nhanh hơn thời gian thực. Ví dụ `RTF = 0.02` tương đương **`RTFx = 50x`** (1 giây tính toán xử lý được 50 giây audio, hay 1 giờ chạy GPU xử lý được 50 giờ audio).
-- **Quy tắc đo trung thực (End-to-End vs Model-only):** Báo cáo Offline bắt buộc phải tách rõ (hoặc đo trọn gói) 4 công đoạn: (1) Audio decode & resample, (2) VAD / phân đoạn, (3) Forward encoder + decoder trên GPU/CPU, và (4) Post-processing / ITN. Rất nhiều báo cáo chỉ bấm giờ bước (3) khiến `RTFx` nhìn cao gấp 2-3 lần thực tế sản phẩm.
+- **Quy tắc đo trung thực (End-to-End vs Model-only):** Báo cáo Offline bắt buộc phải tách rõ (hoặc đo trọn gói) 4 công đoạn: (1) Audio decode & resample, (2) VAD / phân đoạn, (3) Forward encoder + decoder trên GPU/CPU, và (4) Post-processing / ITN. Nếu chỉ bấm giờ riêng bước (3), con số `RTFx` sẽ cao hơn đáng kể so với thông lượng End-to-End thực tế của dịch vụ.
 
 ## Luồng kiến trúc Benchmarking Offline chuẩn mực
 
@@ -40,13 +40,13 @@ flowchart LR
 
 ### 3 vấn đề kỹ thuật quyết định hiệu năng Offline ASR
 
-1. **Bão hòa Batch Size & Padding Waste:** Ở `BS = 1`, GPU bị đói dữ liệu (memory-bandwidth bound), nên `RTFx` rất thấp. Khi tăng `BS` lên `8 -> 16 -> 32`, `RTFx` tăng mạnh cho đến điểm bão hòa tính toán (compute-bound knee). Tuy nhiên, nếu trộn lẫn câu dài 2 giây với câu dài 28 giây trong cùng một batch mà không sắp xếp theo độ dài (**length bucketing**), hơn 70% phép tính sẽ bị đốt vào padding rỗng.
-2. **Độ phức tạp $O(T^2)$ trên Long-form Audio:** Các encoder dùng Self-Attention toàn cục có bộ nhớ và thời gian attention tăng theo bình phương độ dài $T$. Một file dài 2 phút không thể đẩy thẳng vào full-attention mà không chia cửa sổ bằng VAD hoặc cơ chế sliding window 30s có vùng chồng lấp (overlap-add).
+1. **Bão hòa Batch Size & Padding Waste:** Ở `BS = 1`, phần cứng thường bị giới hạn bởi băng thông bộ nhớ (memory-bandwidth bound), nên `RTFx` thấp. Khi tăng `BS` lên `8 -> 16 -> 32`, `RTFx` tăng mạnh cho đến điểm bão hòa tính toán (compute-bound knee). Tuy nhiên, nếu ghép 1 câu dài 2 giây với 1 câu dài 28 giây thành cùng một batch 2 mà không sắp xếp theo độ dài (**length bucketing**), riêng câu ngắn phải đệm 26 giây rỗng (92.9% khung hình của nó), và toàn batch lãng phí $26 / (2 \times 28) = 46.4\%$ phép tính vào padding.
+2. **Độ phức tạp $O(T^2)$ trên Long-form Audio:** Các encoder dùng Self-Attention toàn cục có bộ nhớ và thời gian attention tăng theo bình phương độ dài $T$ (Rekesh et al., 2023). Một file dài nhiều phút không thể đẩy thẳng vào full-attention mà không chia cửa sổ bằng VAD hoặc cơ chế sliding window có vùng chồng lấp (overlap-add).
 3. **Đường biên Pareto (Pareto Frontier):** Trong thực tế không có mô hình "tốt nhất tuyệt đối", mà chỉ có tập các mô hình không bị trội (non-dominated) trên hai trục **WER thấp** và **RTFx cao**. Mọi mô hình nằm phía sau đường biên Pareto (vừa chậm hơn vừa sai nhiều hơn một mô hình khác) đều bị loại ngay ở vòng đánh giá.
 
 ## Thực hành CPU: Mô phỏng Batch Scaling, Long-form $O(T^2)$ và Đường biên Pareto
 
-Đoạn mã dưới đây sử dụng trực tiếp các hàm trong `asr_bench.offline_bench` để đo đường cong tăng batch size, so sánh full-attention với VAD-chunked trên audio dài, và lọc tự động các ứng viên trên đường biên Pareto.
+Đoạn mã dưới đây sử dụng các hàm **mô phỏng tham số hóa (synthetic benchmark model)** trong `asr_bench.offline_bench` để minh họa phương pháp đo đường cong bão hòa batch size, so sánh tăng trưởng $O(T^2)$ với $O(T)$ trên audio dài, và lọc tự động các ứng viên trên đường biên Pareto (các cặp `WER` / `RTFx` của 6 tên mô hình bên dưới là **kịch bản giả định để thực hành thuật toán Pareto**, không phải số đo trên một phần cứng cụ thể).
 
 ```{python}
 from asr_bench.offline_bench import (
@@ -200,8 +200,8 @@ plt.show()
 
 ::: {.callout-warning}
 ### Cạm bẫy đo RTFx ảo trong báo cáo Offline
-1. **Quên `torch.cuda.synchronize()`:** Các kernel GPU chạy bất đồng bộ (asynchronous). Nếu chỉ đặt `time.perf_counter()` quanh `model.forward()` mà không đồng bộ hóa GPU trước và sau, thời gian đo được chỉ là thời gian đẩy lệnh vào hàng đợi, làm `RTFx` cao ảo gấp 5-10 lần.
-2. **Đo ở `BS=64` trên audio đã cắt đều 10 giây, nhưng production là file dài ngắn hỗn tạp:** Nếu không có length bucketing, thông lượng thực tế trên production có thể tụt một nửa so với con số benchmark trong phòng lab.
+1. **Quên `torch.cuda.synchronize()`:** Các kernel GPU thực thi bất đồng bộ (asynchronous) so với luồng CPU gọi hàm. Nếu chỉ đặt `time.perf_counter()` quanh `model.forward()` mà không đồng bộ hóa thiết bị trước và sau, thời gian đo được chỉ phản ánh thời gian xếp lệnh vào hàng đợi (launch overhead), làm `RTFx` bị thổi phồng sai lệch nghiêm trọng.
+2. **Đo ở `BS=64` trên audio đã cắt đều 10 giây, nhưng production là file dài ngắn hỗn tạp:** Nếu không áp dụng length bucketing, tỷ lệ padding tăng mạnh sẽ kéo giảm đáng kể thông lượng thực tế so với kết quả đo trên tập cắt đều.
 :::
 
 ::: {.callout-tip}
